@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from . import client, media
+from . import client, editplan, media
 from .models import PostCaption, Scene, SceneVersion, VideoProject
 from .worker import compose_prompt
 

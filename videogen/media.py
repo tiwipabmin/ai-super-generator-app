@@ -172,7 +172,7 @@ def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: st
                  "-movflags", "+faststart", os.path.abspath(out_path)]
         p = _run(args, timeout=1800, cwd=tmp)
     if p.returncode != 0:
-        raise RuntimeError("รวมคลิปไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
+        raise RuntimeError("ตัดต่อวิดีโอไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
 
 
 VIDEO_CONTENT_TYPES = {
