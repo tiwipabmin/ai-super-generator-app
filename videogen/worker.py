@@ -17,7 +17,7 @@ from django.core.files.base import ContentFile, File
 from django.db import close_old_connections
 from django.utils import timezone
 
-from . import client, media
+from . import client, editplan, media
 from .models import Scene, VideoProject
 
 log = logging.getLogger("videogen.worker")
@@ -161,6 +161,25 @@ def _poll_scene(project: VideoProject, scene: Scene, api_key: str):
 # ---------------------------------------------------------------------------
 # project steps
 # ---------------------------------------------------------------------------
+def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict) -> None:
+    """มีแผน Auto-edit ที่ผู้ใช้สั่ง → ทำตามแผน, ไม่มี/แผนใช้ไม่ได้กับคลิปชุดนี้ → ต่อคลิปแบบเดิม"""
+    paths = [s.file.path for s in done]
+    plan = cfg.get("edit_plan")
+    if plan and cfg.get("edit_plan_scenes") != [s.pk for s in done]:
+        log.warning("edit plan was made for a different set of scenes, falling back to plain stitch")
+        plan = None
+    if plan:
+        infos = [media.probe(p) for p in paths]
+        try:
+            plan = editplan.validate_plan(plan, [i["duration"] or 5.0 for i in infos])
+        except editplan.PlanError as e:
+            log.warning("stored edit plan no longer fits the clips, falling back to plain stitch: %s", e)
+        else:
+            media.render_plan(plan, paths, out, music_path, infos=infos)
+            return
+    media.stitch(paths, out, music_path, float(cfg.get("music_volume", 0.25)))
+
+
 def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
     done = [s for s in scenes if s.status == Scene.Status.COMPLETED and s.file]
     from django.db.models import Sum
@@ -202,7 +221,7 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
         try:
             with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
                 out = tmp.name
-            media.stitch([s.file.path for s in done], out, music_path, float(cfg.get("music_volume", 0.25)))
+            _render_final(done, out, music_path, cfg)
             with open(out, "rb") as fh:
                 if project.final_file:
                     project.final_file.delete(save=False)

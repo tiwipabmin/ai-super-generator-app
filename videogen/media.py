@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 from django.conf import settings
 
@@ -29,8 +30,8 @@ def ffmpeg_exe() -> str:
     raise FFmpegMissing("ไม่พบ ffmpeg — รัน `pip install imageio-ffmpeg` หรือติดตั้ง ffmpeg ให้อยู่ใน PATH")
 
 
-def _run(args: list[str], timeout=900) -> subprocess.CompletedProcess:
-    kwargs = {}
+def _run(args: list[str], timeout=900, cwd: str | None = None) -> subprocess.CompletedProcess:
+    kwargs = {"cwd": cwd} if cwd else {}
     if hasattr(subprocess, "CREATE_NO_WINDOW"):  # Windows: ไม่ต้องเด้งหน้าต่าง console
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     return subprocess.run([ffmpeg_exe(), "-hide_banner", *args], capture_output=True, timeout=timeout, **kwargs)
@@ -61,48 +62,115 @@ def last_frame(video_path: str, out_path: str) -> None:
 
 
 def stitch(scene_paths: list[str], out_path: str, music_path: str | None = None, music_volume: float = 0.25, fps: int = 24) -> None:
+    """ต่อทุกคลิปเต็มความยาวแบบ cut + เพลงประกอบ (= แผนตัดต่อพื้นฐาน)"""
+    from .editplan import default_plan
+
     infos = [probe(p) for p in scene_paths]
+    plan = default_plan([i["duration"] or 5.0 for i in infos], music_volume)
+    render_plan(plan, scene_paths, out_path, music_path, fps=fps, infos=infos)
+
+
+def _srt_time(t: float) -> str:
+    ms = int(round(t * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def write_srt(items: list[dict], path: str) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        for n, it in enumerate(items, 1):
+            fh.write(f"{n}\n{_srt_time(it['start'])} --> {_srt_time(it['end'])}\n{it['text']}\n\n")
+
+
+def _subtitle_style(subs: dict) -> str:
+    # libass วัดขนาดตัวอักษรเทียบกับความสูง 288 (PlayResY) → ปรับให้ font_size หมายถึง px ที่ 720p
+    size = max(8, round(subs["font_size"] * 288 / 720))
+    style = [f"FontSize={size}", "Alignment=" + ("8" if subs["position"] == "top" else "2"),
+             "MarginV=20", "Outline=2", "Shadow=0", "BorderStyle=1"]
+    font = getattr(settings, "VIDEO_SUBTITLE_FONT", "")
+    if font:
+        style.append(f"FontName={font}")
+    return ",".join(style)
+
+
+def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: str | None = None, fps: int = 24,
+                infos: list[dict] | None = None) -> None:
+    """ทำตามแผนตัดต่อ (ผ่าน editplan.validate_plan แล้ว): ตัดช่วง → เรียงลำดับ → ทรานซิชัน → ซับไตเติล → เพลง"""
+    from .editplan import segment_length, timeline_duration
+
+    infos = infos or [probe(p) for p in clip_paths]
     first = next((i for i in infos if i["width"]), {"width": 1280, "height": 720})
     W, H = first["width"] - first["width"] % 2, first["height"] - first["height"] % 2
+    segments = plan["segments"]
 
     args = ["-y"]
-    for p in scene_paths:
-        args += ["-i", p]
-    music_idx = None
-    if music_path:
-        music_idx = len(scene_paths)
-        args += ["-stream_loop", "-1", "-i", music_path]
-
-    filters, concat_in = [], []
-    total = 0.0
-    for i, info in enumerate(infos):
-        d = info["duration"] or 5.0
-        total += d
+    filters = []
+    # แต่ละช่วงเป็น input ของตัวเอง (seek ที่ input → เร็ว และใช้คลิปเดิมซ้ำได้)
+    for i, seg in enumerate(segments):
+        ln = segment_length(seg)
+        args += ["-ss", f"{seg['start']:.3f}", "-t", f"{ln:.3f}", "-i", os.path.abspath(clip_paths[seg["clip"]])]
         filters.append(
             f"[{i}:v]scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,"
-            f"setsar=1,fps={fps},format=yuv420p,trim=0:{d:.3f},setpts=PTS-STARTPTS[v{i}]"
+            f"setsar=1,fps={fps},format=yuv420p,trim=0:{ln:.3f},setpts=PTS-STARTPTS[v{i}]"
         )
-        if info["has_audio"]:
+        if infos[seg["clip"]]["has_audio"]:
             filters.append(f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,"
-                           f"atrim=0:{d:.3f},asetpts=PTS-STARTPTS[a{i}]")
+                           f"atrim=0:{ln:.3f},asetpts=PTS-STARTPTS[a{i}]")
         else:
-            filters.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{d:.3f},aformat=sample_fmts=fltp[a{i}]")
-        concat_in.append(f"[v{i}][a{i}]")
-    filters.append(f"{''.join(concat_in)}concat=n={len(infos)}:v=1:a=1[vout][acat]")
-    audio_label = "[acat]"
-    if music_idx is not None:
-        fade_st = max(0.0, total - 2.0)
-        filters.append(
-            f"[{music_idx}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{total:.3f},"
-            f"afade=t=in:d=1,afade=t=out:st={fade_st:.3f}:d=2,volume={music_volume:.2f}[mus]"
-        )
-        filters.append("[acat][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
-        audio_label = "[aout]"
+            filters.append(f"anullsrc=r=48000:cl=stereo,atrim=0:{ln:.3f},aformat=sample_fmts=fltp[a{i}]")
 
-    args += ["-filter_complex", ";".join(filters), "-map", "[vout]", "-map", audio_label,
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
-             "-movflags", "+faststart", out_path]
-    p = _run(args, timeout=1800)
+    # ต่อทีละช่วง: cut = concat, อย่างอื่น = xfade/acrossfade ทับกันตาม duration
+    vacc, aacc, acc_len = "[v0]", "[a0]", segment_length(segments[0])
+    for i in range(1, len(segments)):
+        t = segments[i]["transition"]
+        if t["type"] == "cut":
+            # concat เปลี่ยน timebase → ตั้งกลับเป็น 1/fps ไม่งั้น xfade ถัดไปจะไม่ยอมรับ
+            filters.append(f"{vacc}{aacc}[v{i}][a{i}]concat=n=2:v=1:a=1[vj{i}][ac{i}]")
+            filters.append(f"[vj{i}]settb=1/{fps}[vc{i}]")
+        else:
+            d = t["duration"]
+            filters.append(f"{vacc}[v{i}]xfade=transition={t['type']}:duration={d:.3f}:offset={acc_len - d:.3f}[vc{i}]")
+            filters.append(f"{aacc}[a{i}]acrossfade=d={d:.3f}[ac{i}]")
+            acc_len -= d
+        acc_len += segment_length(segments[i])
+        vacc, aacc = f"[vc{i}]", f"[ac{i}]"
+    total = timeline_duration(plan)
+
+    next_input = len(segments)
+    music = plan.get("music") or {}
+    if music_path and music.get("enabled", True):
+        args += ["-stream_loop", "-1", "-i", os.path.abspath(music_path)]
+        fade_in, fade_out = min(music["fade_in"], total / 2), min(music["fade_out"], total / 2)
+        chain = f"[{next_input}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{total:.3f}"
+        if fade_in:
+            chain += f",afade=t=in:d={fade_in:.3f}"
+        if fade_out:
+            chain += f",afade=t=out:st={max(0.0, total - fade_out):.3f}:d={fade_out:.3f}"
+        filters.append(chain + f",volume={music['volume']:.2f}[mus]")
+        filters.append(f"{aacc}[mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
+        aacc = "[aout]"
+        next_input += 1
+
+    subs = plan.get("subtitles") or {}
+    items = subs.get("items") or []
+    with tempfile.TemporaryDirectory() as tmp:
+        sub_map = []
+        if items:
+            write_srt(items, os.path.join(tmp, "subs.srt"))
+            if subs.get("burn", True):
+                # รัน ffmpeg ใน tmp แล้วอ้างชื่อไฟล์เฉย ๆ — เลี่ยงการ escape path (C:\ ...) ใน filtergraph
+                filters.append(f"{vacc}subtitles=subs.srt:force_style='{_subtitle_style(subs)}'[vsub]")
+                vacc = "[vsub]"
+            else:
+                args += ["-i", "subs.srt"]
+                sub_map = ["-map", f"{next_input}:s", "-c:s", "mov_text"]
+
+        args += ["-filter_complex", ";".join(filters), "-map", vacc, "-map", aacc, *sub_map,
+                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",
+                 "-movflags", "+faststart", os.path.abspath(out_path)]
+        p = _run(args, timeout=1800, cwd=tmp)
     if p.returncode != 0:
         raise RuntimeError("รวมคลิปไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
 
