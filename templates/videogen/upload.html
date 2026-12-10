@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}อัปโหลดวิดีโอ · Video Generator · Uncle Super App{% endblock %}
+{% block body_class %}video-page{% endblock %}
+
+{% block new_button %}
+<a href="{% url 'videogen:index' %}" class="btn btn-primary btn-block new-chat">
+  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>สร้างวิดีโอใหม่
+</a>
+{% endblock %}
+
+{% block sidebar_extra %}{% include "videogen/_sidebar.html" %}{% endblock %}
+
+{% block main %}
+<header class="page-head">
+  <button class="icon-btn only-mobile" data-open-sidebar aria-label="เมนู"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <div>
+    <h1>อัปโหลดวิดีโอของคุณ</h1>
+    <p class="muted">เพิ่มคลิปจากเครื่องหลายไฟล์ในครั้งเดียว จัดลำดับ แล้วรวมเป็นวิดีโอเดียว — ต่อเติมด้วยฉากที่ AI สร้างได้ในภายหลังจากหน้าผลงาน</p>
+  </div>
+</header>
+
+<div class="page-body">
+  <form class="card up-form" id="upForm">
+    <div class="field"><label for="upTitle">ชื่องาน</label><input id="upTitle" class="input" maxlength="200" placeholder="เว้นว่างได้ (ใช้ชื่อไฟล์แรก)"></div>
+    <label class="clip-drop" id="upDrop" for="upFiles">
+      <input type="file" id="upFiles" accept="{{ exts }}" multiple hidden>
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      <div><b>ลากไฟล์วิดีโอมาวาง หรือกดเพื่อเลือก</b><span class="muted small">{{ ext_label }} · สูงสุด {{ max_files }} ไฟล์ · รวมไม่เกิน {{ max_mb }} MB ต่อครั้ง</span></div>
+    </label>
+    <ol class="up-list" id="upList"></ol>
+    <label class="check"><input type="checkbox" id="upMerge" checked> รวมเป็นวิดีโอเดียวทันทีหลังอัปโหลด</label>
+    <div class="up-foot">
+      <span class="muted small" id="upStatus" role="status" aria-live="polite"></span>
+      <button type="submit" class="btn btn-primary btn-lg" id="upSubmit" disabled>อัปโหลดและสร้างงาน</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const EXTS = "{{ exts }}".split(","), MAX = {{ max_files }}, MAX_BYTES = {{ max_mb }} * 1024 * 1024;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  let files = [], busy = false;
+  const fmt = (b) => b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
+  function render() {
+    $("#upList").innerHTML = files.map((f, i) => `<li><span class="mono small">${esc(f.name)}</span><span class="muted small">${fmt(f.size)}</span>
+      <span class="clip-move"><button type="button" class="icon-btn sm" data-mv="${i}" data-step="-1" ${!i ? "disabled" : ""} aria-label="เลื่อนขึ้น">↑</button><button type="button" class="icon-btn sm" data-mv="${i}" data-step="1" ${i === files.length - 1 ? "disabled" : ""} aria-label="เลื่อนลง">↓</button><button type="button" class="icon-btn sm danger" data-rm="${i}" aria-label="เอาออก">×</button></span></li>`).join("");
+    const total = files.reduce((a, f) => a + f.size, 0);
+    $("#upStatus").textContent = files.length ? `${files.length} ไฟล์ · ${fmt(total)}` : "";
+    $("#upSubmit").disabled = !files.length || busy;
+  }
+  function add(list) {
+    for (const f of list) {
+      if (!EXTS.some((x) => f.name.toLowerCase().endsWith(x))) { alert(`ไฟล์ ${f.name} ไม่รองรับ`); continue; }
+      if (files.length >= MAX) { alert(`สูงสุด ${MAX} ไฟล์`); break; }
+      files.push(f);
+    }
+    render();
+  }
+  $("#upFiles").addEventListener("change", (e) => { add(e.target.files); e.target.value = ""; });
+  const drop = $("#upDrop");
+  ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("drag"); }));
+  drop.addEventListener("drop", (e) => add(e.dataTransfer.files));
+  $("#upList").addEventListener("click", (e) => {
+    const mv = e.target.closest("[data-mv]"), rm = e.target.closest("[data-rm]");
+    if (mv) { const i = +mv.dataset.mv, j = i + +mv.dataset.step; [files[i], files[j]] = [files[j], files[i]]; }
+    else if (rm) files.splice(+rm.dataset.rm, 1);
+    render();
+  });
+  $("#upForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (!files.length || busy) return;
+    if (files.reduce((a, f) => a + f.size, 0) > MAX_BYTES) return alert("ขนาดรวมเกินที่กำหนด — แบ่งอัปโหลดหลายรอบ (เพิ่มคลิปต่อได้จากหน้าผลงาน)");
+    busy = true; render();
+    const fd = new FormData();
+    fd.append("title", $("#upTitle").value.trim());
+    fd.append("merge", $("#upMerge").checked ? "1" : "0");
+    files.forEach((f) => fd.append("files", f));
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "{% url 'videogen:api_upload_create' %}");
+    xhr.setRequestHeader("X-CSRFToken", "{{ csrf_token }}");
+    xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) $("#upStatus").textContent = `กำลังอัปโหลด… ${Math.round(ev.loaded / ev.total * 100)}%`; };
+    xhr.upload.onload = () => { $("#upStatus").textContent = "กำลังตรวจไฟล์วิดีโอ…"; };
+    xhr.onload = () => {
+      let d = {}; try { d = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status < 300 && d.ok) { location.href = d.url; return; }
+      busy = false; render(); alert(d.error || (xhr.status === 413 ? "ไฟล์ใหญ่เกินไป" : "อัปโหลดไม่สำเร็จ"));
+    };
+    xhr.onerror = () => { busy = false; render(); alert("อัปโหลดไม่สำเร็จ (เครือข่าย)"); };
+    xhr.send(fd);
+  });
+})();
+</script>
+{% endblock %}
