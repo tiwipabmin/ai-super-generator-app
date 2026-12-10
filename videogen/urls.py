@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import clips, views
 
 app_name = "videogen"
 
@@ -25,5 +25,12 @@ urlpatterns = [
     path("api/translate/", views.api_translate, name="api_translate"),
     path("api/scenes/<int:pk>/regenerate/", views.api_scene_regenerate, name="api_scene_regenerate"),
     path("api/versions/<int:pk>/restore/", views.api_scene_restore, name="api_scene_restore"),
+    # คลิปจากภายนอก (อัปโหลด / จัดลำดับ / รวม)
+    path("upload/", clips.upload_page, name="upload"),
+    path("api/upload/", clips.api_upload_create, name="api_upload_create"),
+    path("api/projects/<int:pk>/clips/upload/", clips.api_clips_upload, name="api_clips_upload"),
+    path("api/projects/<int:pk>/clips/order/", clips.api_clips_order, name="api_clips_order"),
+    path("api/projects/<int:pk>/merge/", clips.api_merge, name="api_merge"),
+    path("api/clips/<int:pk>/delete/", clips.api_clip_delete, name="api_clip_delete"),
     path("zip/<int:pk>/", views.download_zip, name="zip"),
 ]

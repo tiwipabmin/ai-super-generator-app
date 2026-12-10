@@ -25,12 +25,12 @@
   <div class="vp-actions">
     {% if project.final_file %}
       <a class="btn btn-primary" href="{% url 'videogen:file' 'final' project.pk %}?download=1"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>ดาวน์โหลดวิดีโอรวม</a>
-    {% elif project.mode == 'single' and scenes.0.file %}
+    {% elif project.mode == 'single' or scenes|length == 1 %}{% if scenes.0.file %}
       <a class="btn btn-primary" href="{% url 'videogen:file' 'scene' scenes.0.pk %}?download=1"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>ดาวน์โหลดวิดีโอ</a>
-    {% endif %}
-    {% if project.mode == 'series' %}<a class="btn btn-secondary" href="{% url 'videogen:zip' project.pk %}" title="วิดีโอรวม + ทุกฉาก + เพลง + prompt"><svg viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>ดาวน์โหลดทั้งหมด (.zip)</a>{% endif %}
+    {% endif %}{% endif %}
+    {% if project.mode == 'series' or has_uploads %}<a class="btn btn-secondary" href="{% url 'videogen:zip' project.pk %}" title="วิดีโอรวม + ทุกฉาก + เพลง + prompt"><svg viewBox="0 0 24 24"><path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/></svg>ดาวน์โหลดทั้งหมด (.zip)</a>{% endif %}
     <button type="button" class="btn btn-secondary" id="vpCaption" title="ชื่อคลิป + คำอธิบาย + แฮชแท็ก สำหรับ YouTube / TikTok">📝 คำอธิบายสำหรับโพสต์</button>
-    <a class="btn btn-secondary" href="{% url 'videogen:index' %}?from={{ project.pk }}" title="เปิดการตั้งค่าและ prompt เดิมในหน้าสร้าง">↺ แก้แล้วสร้างใหม่</a>
+    {% if not project.is_upload_only %}<a class="btn btn-secondary" href="{% url 'videogen:index' %}?from={{ project.pk }}" title="เปิดการตั้งค่าและ prompt เดิมในหน้าสร้าง">↺ แก้แล้วสร้างใหม่</a>{% endif %}
     <button class="btn btn-secondary" id="vpRetry" {% if project.is_active or project.status == 'completed' %}hidden{% endif %}>ลองฉากที่ล้มเหลวใหม่</button>
     <button class="btn btn-ghost" id="vpCancel" {% if not project.is_active %}hidden{% endif %}>ยกเลิกงาน</button>
     <button class="icon-btn" id="vpRename" title="เปลี่ยนชื่อ"><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/></svg></button>
@@ -47,6 +47,7 @@
     <div class="bar"><i id="vpBar" style="width:0%"></i></div>
   </div>
 
+  {% if project.config.final_stale and not project.is_active %}<div class="banner vp-stale">⚠ ลำดับหรือรายการคลิปเปลี่ยนไปหลังจากรวมวิดีโอครั้งล่าสุด — กด “รวมคลิปทั้งหมด” เพื่อสร้างวิดีโอรวมใหม่</div>{% endif %}
   {% if project.error %}<div class="err-box vp-error" id="vpError">⚠ {{ project.error|linebreaksbr }}</div>{% else %}<div class="err-box vp-error" id="vpError" hidden></div>{% endif %}
 
   <div class="vp-grid">
@@ -54,7 +55,7 @@
       <div class="player card no-pad" id="vpPlayer">
         {% if project.final_file %}
           <video src="{% url 'videogen:file' 'final' project.pk %}" controls playsinline preload="metadata"></video>
-        {% elif project.mode == 'single' and scenes.0.file %}
+        {% elif project.mode == 'single' and scenes.0.file or scenes|length == 1 and scenes.0.file %}
           <video src="{% url 'videogen:file' 'scene' scenes.0.pk %}" controls playsinline preload="metadata"></video>
         {% else %}
           <div class="player-empty ar-{{ project.config.aspect_ratio|default:'16:9'|cut:':' }}">
@@ -74,13 +75,18 @@
     <aside class="vp-info card">
       <h3>การตั้งค่า</h3>
       <dl>
+        {% if project.is_upload_only %}
+        <dt>ที่มา</dt><dd>คลิปที่อัปโหลดเอง</dd>
+        <dt>ความยาว</dt><dd>{{ scenes|length }} คลิป · รวม {{ project.total_duration }} วินาที</dd>
+        {% else %}
         <dt>โมเดล</dt><dd class="mono">{{ project.model }}</dd>
         <dt>สัดส่วน / ความละเอียด</dt><dd>{{ project.config.aspect_ratio|default:"—" }} · {{ project.config.resolution|default:"ค่าเริ่มต้น" }}</dd>
-        <dt>ความยาว</dt><dd>{{ scenes|length }} ฉาก × {{ project.config.duration }} วินาที</dd>
+        <dt>ความยาว</dt><dd>{% if has_uploads %}{{ scenes|length }} คลิป · รวม {{ project.total_duration }} วินาที{% else %}{{ scenes|length }} ฉาก × {{ project.config.duration }} วินาที{% endif %}</dd>
         <dt>เสียง</dt><dd>{% if project.config.audio_mode == 'silent' %}เงียบ{% elif project.config.audio_mode == 'voice' %}มีเสียงพูด ({% if project.config.language == 'en' %}English{% else %}ไทย{% endif %}){% else %}เสียงบรรยากาศ{% endif %}</dd>
         {% if project.mode == 'series' %}
         <dt>ฉากต่อเนื่อง</dt><dd>{{ project.config.continuity|yesno:"เปิด,ปิด" }}</dd>
         <dt>เพลงประกอบ</dt><dd>{% if project.config.music %}เปิด · {{ project.config.music_model }}{% else %}ปิด{% endif %}</dd>
+        {% endif %}
         {% endif %}
         <dt>ค่าใช้จ่ายจริง</dt><dd id="vpCost">{% if project.cost_total %}${{ project.cost_total|floatformat:4 }}{% else %}—{% endif %}{% if project.config.estimate %} <span class="muted small">(ประมาณไว้ ${{ project.config.estimate|floatformat:2 }})</span>{% endif %}</dd>
       </dl>
@@ -92,34 +98,56 @@
   </div>
 
   <div class="vp-section-row">
-    <h2 class="vp-section">ฉาก <span class="muted small" id="vpSceneSummary"></span></h2>
-    <span class="muted small">{% if project.is_active %}แก้ไขฉากได้หลังงานเสร็จ{% else %}กด “แก้ไขฉากนี้” เพื่อปรับ prompt แล้วสร้างใหม่เฉพาะฉาก — เวอร์ชันเก่าเก็บไว้ในประวัติ{% endif %}</span>
+    <h2 class="vp-section">{% if project.is_upload_only %}คลิป{% else %}ฉาก{% endif %} <span class="muted small" id="vpSceneSummary"></span></h2>
+    <span class="muted small">{% if project.is_active %}แก้ไขฉากได้หลังงานเสร็จ{% elif project.is_upload_only %}จัดลำดับด้วยปุ่ม ↑ ↓ แล้วกด “รวมคลิปทั้งหมด”{% else %}กด “แก้ไขฉากนี้” เพื่อปรับ prompt แล้วสร้างใหม่เฉพาะฉาก — เวอร์ชันเก่าเก็บไว้ในประวัติ{% endif %}</span>
+  </div>
+
+  <div class="card vp-clips" id="vpClips">
+    <form class="clip-drop" id="clipDrop" {% if project.is_active %}aria-disabled="true"{% endif %}>
+      <input type="file" id="clipFiles" accept="{{ upload_exts }}" multiple hidden>
+      <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      <div><b>เพิ่มคลิปวิดีโอจากเครื่อง</b><span class="muted small">ลากไฟล์มาวาง หรือกดเพื่อเลือก · MP4, MOV, MKV, WebM, M4V · สูงสุด {{ upload_max_files }} ไฟล์ต่อครั้ง · คลิปใหม่ต่อท้ายลำดับ</span></div>
+      <span class="clip-drop-status muted small" id="clipStatus" role="status" aria-live="polite"></span>
+    </form>
+    <div class="clip-tools">
+      <button type="button" class="btn btn-secondary" id="clipSaveOrder" hidden>บันทึกลำดับ</button>
+      <button type="button" class="btn btn-primary" id="clipMerge" {% if project.is_active or scenes|length < 2 %}disabled{% endif %} title="รวมฉากที่สร้างและคลิปที่อัปโหลดตามลำดับด้านล่างเป็นวิดีโอเดียว">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16"/></svg>รวมคลิปทั้งหมด</button>
+    </div>
   </div>
   <div class="vp-scenes" id="vpScenes" style="--ar: {{ ar_css }}">
     {% for s in scenes %}
-    <article class="vp-scene st-{{ s.status }}" data-scene-id="{{ s.pk }}" data-status="{{ s.status }}" data-index="{{ s.index }}" data-th-scope>
+    <article class="vp-scene st-{{ s.status }}{% if s.is_upload %} is-upload{% endif %}" data-scene-id="{{ s.pk }}" data-status="{{ s.status }}" data-index="{{ s.index }}" data-source="{{ s.source }}" data-th-scope>
       <div class="vp-scene-media">
         {% if s.file %}<video src="{% url 'videogen:file' 'scene' s.pk %}" controls playsinline preload="metadata"></video>
         {% else %}<div class="scene-wait"><span class="spinner"></span></div>{% endif %}
       </div>
       <div class="vp-scene-body">
         <div class="vp-scene-top">
-          <b>ฉาก {{ s.index|add:1 }}</b>
+          <b data-role="num">{% if s.is_upload %}คลิป{% else %}ฉาก{% endif %} {{ s.index|add:1 }}</b>
+          {% if s.is_upload %}<span class="pill sm">อัปโหลด</span>{% endif %}
           {% if s.version > 1 %}<span class="pill sm">v{{ s.version }}</span>{% endif %}
-          <span class="muted small">{% widthratio s.index 1 s.duration %}s – {% widthratio s.index|add:1 1 s.duration %}s</span>
-          {% include "videogen/_th_tip.html" with target="[data-role=prompt]" th=s.prompt_th scene_id=s.pk %}
+          <span class="muted small" data-role="range">{{ s.t0 }}s – {{ s.t1 }}s</span>
+          {% if not s.is_upload %}{% include "videogen/_th_tip.html" with target="[data-role=prompt]" th=s.prompt_th scene_id=s.pk %}{% endif %}
           <span class="status-pill sm st-{{ s.status }}" data-role="status">{{ s.get_status_display }}</span>
+          <span class="clip-move">
+            <button type="button" class="icon-btn sm" data-act="up" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น 1 ตำแหน่ง" {% if project.is_active %}disabled{% endif %}>↑</button>
+            <button type="button" class="icon-btn sm" data-act="down" title="เลื่อนลง" aria-label="เลื่อนลง 1 ตำแหน่ง" {% if project.is_active %}disabled{% endif %}>↓</button>
+          </span>
         </div>
-        <p class="vp-scene-prompt" data-role="prompt">{{ s.prompt }}</p>
+        {% if s.is_upload %}<p class="vp-scene-prompt mono small" data-role="prompt">📁 {{ s.original_name }}</p>
+        {% else %}<p class="vp-scene-prompt" data-role="prompt">{{ s.prompt }}</p>{% endif %}
         {% if s.narration %}<p class="vp-scene-narr" data-role="narr">🗣 “{{ s.narration }}”</p>{% endif %}
         <div class="err-box sm" data-role="error" {% if not s.error %}hidden{% endif %}>{{ s.error }}</div>
 
         <div class="scene-actions">
           {% if s.file %}<a class="btn btn-ghost sm" href="{% url 'videogen:file' 'scene' s.pk %}?download=1"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>ดาวน์โหลดตอนนี้</a>{% endif %}
-          <button type="button" class="btn btn-ghost sm" data-act="edit" {% if project.is_active %}disabled title="รอให้งานเสร็จก่อน"{% endif %}><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/></svg>แก้ไขฉากนี้</button>
+          {% if s.is_upload %}<button type="button" class="btn btn-ghost sm danger" data-act="remove" {% if project.is_active %}disabled{% endif %}><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></svg>ลบคลิปนี้</button>
+          {% else %}<button type="button" class="btn btn-ghost sm" data-act="edit" {% if project.is_active %}disabled title="รอให้งานเสร็จก่อน"{% endif %}><svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/></svg>แก้ไขฉากนี้</button>{% endif %}
           {% with n=s.versions.all|length %}{% if n %}<button type="button" class="btn btn-ghost sm" data-act="history"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>ประวัติ ({{ n }})</button>{% endif %}{% endwith %}
         </div>
 
+        {% if not s.is_upload %}
         <form class="scene-edit" data-role="edit" hidden>
           <label class="label-inline">Prompt ของฉากนี้ {% include "videogen/_th_tip.html" with target=".se-prompt" scene_id=s.pk %}</label>
           <textarea class="input textarea se-prompt" rows="4">{{ s.prompt }}</textarea>
@@ -152,6 +180,7 @@
           {% endfor %}
         </div>
         <details class="final-prompt"><summary>Prompt ที่ส่งจริง</summary><pre>{{ s.final_prompt }}</pre></details>
+        {% endif %}
       </div>
     </article>
     {% endfor %}
@@ -178,7 +207,13 @@
     perScene: {% if project.config.estimate %}{{ project.config.estimate }} / {{ scenes|length }}{% else %}null{% endif %},
     indexUrl: "{% url 'videogen:index' %}",
     csrf: "{{ csrf_token }}",
+    clipsUploadUrl: "{% url 'videogen:api_clips_upload' project.pk %}",
+    clipsOrderUrl: "{% url 'videogen:api_clips_order' project.pk %}",
+    mergeUrl: "{% url 'videogen:api_merge' project.pk %}",
+    clipDeleteBase: "{% url 'videogen:index' %}api/clips/",
+    maxFiles: {{ upload_max_files }},
   };
 </script>
 <script src="{% static 'js/videos.js' %}"></script>
+<script src="{% static 'js/clips.js' %}"></script>
 {% endblock %}

@@ -1,5 +1,6 @@
 """ffmpeg helpers — ตรวจไฟล์, ดึงเฟรมสุดท้าย, รวมคลิป + ผสมเพลงประกอบ"""
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -104,3 +105,21 @@ def stitch(scene_paths: list[str], out_path: str, music_path: str | None = None,
     p = _run(args, timeout=1800)
     if p.returncode != 0:
         raise RuntimeError("รวมคลิปไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
+
+
+VIDEO_CONTENT_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska", ".webm": "video/webm",
+}
+
+
+def video_content_type(path: str) -> str:
+    return VIDEO_CONTENT_TYPES.get(os.path.splitext(path)[1].lower(), "video/mp4")
+
+
+def video_info(path: str) -> dict | None:
+    """ข้อมูลคลิปที่อัปโหลด — None ถ้าไม่ใช่วิดีโอที่ ffmpeg เปิดได้"""
+    info = probe(path)
+    if not info["width"] or not info["height"]:
+        return None
+    return info
