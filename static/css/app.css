@@ -998,3 +998,22 @@ td.right .inline + .inline, td.right .status + .inline { margin-left: 4px; }
   .page-head .head-action { padding: 0 12px; }
   .copy-line { flex-direction: column; }
 }
+
+/* ---------- Video Generator: คลิปจากภายนอก (อัปโหลด / จัดลำดับ / รวม) ---------- */
+.vp-clips { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.clip-drop { flex: 1; min-width: 260px; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1.5px dashed var(--border); border-radius: var(--radius); cursor: pointer; transition: border-color .15s, background .15s; }
+.clip-drop svg { width: 26px; height: 26px; flex: none; color: var(--accent); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.clip-drop > div { display: flex; flex-direction: column; gap: 2px; }
+.clip-drop:hover, .clip-drop.drag { border-color: var(--accent); background: var(--accent-soft); }
+.clip-drop.busy, .clip-drop[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.clip-drop-status { margin-left: auto; }
+.clip-tools { display: flex; gap: 8px; }
+.clip-move { display: inline-flex; gap: 2px; }
+.vp-scene-top .clip-move .icon-btn, .clip-move .icon-btn { width: 26px; height: 26px; font-size: 14px; margin-left: 0; }
+.vp-scene.is-upload { border-style: dashed; }
+.vp-stale { margin: 0 0 12px; }
+.up-form { max-width: 760px; display: flex; flex-direction: column; gap: 14px; }
+.up-list { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow: auto; }
+.up-list li { display: flex; align-items: center; gap: 10px; }
+.up-list li .mono { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

@@ -4,6 +4,9 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
 
+UPLOAD_MODEL = "upload"  # ค่า VideoProject.model ของงานที่สร้างจากคลิปอัปโหลดล้วน (ไม่เรียก AI)
+
+
 def project_upload_to(instance, filename):
     project = instance if isinstance(instance, VideoProject) else instance.project
     return f"videogen/{project.user_id}/{project.pk}/{filename}"
@@ -59,6 +62,10 @@ class VideoProject(models.Model):
     def total_duration(self):
         return sum(s.duration for s in self.scenes.all())
 
+    @property
+    def is_upload_only(self):
+        return self.model == UPLOAD_MODEL
+
 
 class Scene(models.Model):
     class Status(models.TextChoices):
@@ -70,8 +77,14 @@ class Scene(models.Model):
         FAILED = "failed", "ล้มเหลว"
         CANCELLED = "cancelled", "ยกเลิก"
 
+    class Source(models.TextChoices):
+        GENERATED = "generated", "สร้างด้วย AI"
+        UPLOAD = "upload", "อัปโหลดเอง"
+
     project = models.ForeignKey(VideoProject, on_delete=models.CASCADE, related_name="scenes")
     index = models.PositiveIntegerField()
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.GENERATED)
+    original_name = models.CharField(max_length=255, blank=True, default="")  # ชื่อไฟล์เดิมของคลิปที่อัปโหลด
     version = models.PositiveIntegerField(default=1)
     prompt = models.TextField()
     prompt_th = models.TextField(blank=True, default="")  # คำแปลไทยของ prompt (แสดงเมื่อชี้ที่ไอคอน)
@@ -94,6 +107,10 @@ class Scene(models.Model):
 
     def __str__(self):
         return f"{self.project_id}#{self.index}"
+
+    @property
+    def is_upload(self):
+        return self.source == self.Source.UPLOAD
 
 
 class SceneVersion(models.Model):

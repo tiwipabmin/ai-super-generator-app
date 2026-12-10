@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from . import client, editplan, media
+from . import client, media
 from .models import PostCaption, Scene, SceneVersion, VideoProject
 from .worker import compose_prompt
 
@@ -40,11 +40,11 @@ def index(request):
     src = request.GET.get("from")
     if src and src.isdigit():
         p = VideoProject.objects.filter(pk=src, user=request.user).first()
-        if p:
+        if p and not p.is_upload_only:
             prefill = {
                 "mode": p.mode, "title": p.title, "idea": p.idea, "model": p.model, "config": p.config,
                 "style_guide": p.style_guide, "music_prompt": p.music_prompt,
-                "scenes": [{"prompt": s.prompt, "narration": s.narration} for s in p.scenes.all()],
+                "scenes": [{"prompt": s.prompt, "narration": s.narration} for s in p.scenes.all() if not s.is_upload],
             }
     return render(request, "videogen/create.html", {
         "projects": _sidebar(request.user),
@@ -61,9 +61,17 @@ def project_detail(request, pk):
     if not project.is_active and not project.seen:
         project.seen = True
         project.save(update_fields=["seen"])
+    scenes = list(project.scenes.prefetch_related("versions"))
+    t = 0
+    for s in scenes:  # ช่วงเวลาของแต่ละคลิปในวิดีโอรวม (คลิปอัปโหลดยาวไม่เท่ากัน)
+        s.t0, t = t, t + s.duration
+        s.t1 = t
     return render(request, "videogen/project.html", {
         "project": project,
-        "scenes": project.scenes.prefetch_related("versions"),
+        "scenes": scenes,
+        "has_uploads": any(s.is_upload for s in scenes),
+        "upload_exts": ",".join(settings.VIDEO_UPLOAD_EXTS),
+        "upload_max_files": settings.VIDEO_UPLOAD_MAX_FILES,
         "projects": _sidebar(request.user),
         "voice": (project.config or {}).get("audio_mode") == "voice",
         "ar_css": ((project.config or {}).get("aspect_ratio") or "16:9").replace(":", " / "),
@@ -110,7 +118,11 @@ def _ranged_response(request, path: str, content_type: str, download_name: str |
 def file_view(request, kind, pk):
     if kind == "scene":
         obj = get_object_or_404(Scene, pk=pk, project__user=request.user)
-        f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.project.title)}-scene{obj.index + 1:02d}-v{obj.version}.mp4"
+        if obj.is_upload:
+            ext = os.path.splitext(obj.file.name)[1] if obj.file else ".mp4"
+            f, ctype, name = obj.file, media.video_content_type(obj.file.name or ""), f"{_slug(obj.project.title)}-clip{obj.index + 1:02d}{ext}"
+        else:
+            f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.project.title)}-scene{obj.index + 1:02d}-v{obj.version}.mp4"
     elif kind == "version":
         obj = get_object_or_404(SceneVersion, pk=pk, scene__project__user=request.user)
         f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.scene.project.title)}-scene{obj.scene.index + 1:02d}-v{obj.version}.mp4"
@@ -264,7 +276,7 @@ def _project_json(p: VideoProject) -> dict:
         "url": reverse("videogen:project", args=[p.pk]),
         "scenes": [{
             "id": s.pk, "index": s.index, "status": s.status, "status_label": s.get_status_display(),
-            "error": s.error, "cost": s.cost,
+            "error": s.error, "cost": s.cost, "source": s.source,
             "url": reverse("videogen:file", args=["scene", s.pk]) if s.file else None,
         } for s in scenes],
     }
@@ -444,12 +456,16 @@ def download_zip(request, pk):
         if p.final_file and os.path.exists(p.final_file.path):
             z.write(p.final_file.path, f"{base}-full.mp4")
         for s in scenes:
-            lines += [f"ฉาก {s.index + 1} (v{s.version}, {s.duration}s) — {s.get_status_display()}", s.prompt]
-            if s.narration:
-                lines.append(f"บทพูด: {s.narration}")
-            lines.append("")
+            if s.is_upload:
+                lines += [f"คลิป {s.index + 1} ({s.duration}s) — อัปโหลดเอง: {s.original_name}", ""]
+            else:
+                lines += [f"ฉาก {s.index + 1} (v{s.version}, {s.duration}s) — {s.get_status_display()}", s.prompt]
+                if s.narration:
+                    lines.append(f"บทพูด: {s.narration}")
+                lines.append("")
             if s.file and os.path.exists(s.file.path):
-                z.write(s.file.path, f"scenes/scene{s.index + 1:02d}.mp4")
+                ext = os.path.splitext(s.file.name)[1] or ".mp4"
+                z.write(s.file.path, f"scenes/scene{s.index + 1:02d}{ext}")
         if p.music_file and os.path.exists(p.music_file.path):
             z.write(p.music_file.path, "music" + os.path.splitext(p.music_file.name)[1])
         if p.music_prompt:
@@ -483,6 +499,8 @@ def api_assist_scene(request):
     scene_id = req.get("scene_id")
     if scene_id:  # จากหน้าผลงาน → ใช้บริบทจากโปรเจกต์จริง
         s = get_object_or_404(Scene, pk=scene_id, project__user=request.user)
+        if s.is_upload:
+            return _bad("คลิปที่อัปโหลดเองแก้ prompt ไม่ได้")
         p = s.project
         scenes = list(p.scenes.all())
         cfg = p.config or {}
@@ -505,6 +523,8 @@ def api_assist_scene(request):
 def api_scene_regenerate(request, pk):
     s = get_object_or_404(Scene, pk=pk, project__user=request.user)
     p = s.project
+    if s.is_upload or p.is_upload_only:
+        return _bad("คลิปที่อัปโหลดเองสร้างใหม่ด้วย AI ไม่ได้")
     if p.is_active:
         return _bad("งานนี้กำลังทำงานอยู่ — รอให้เสร็จก่อนแล้วค่อยแก้ไขฉาก")
     if not request.user.profile.has_api_key:

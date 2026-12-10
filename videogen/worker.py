@@ -196,11 +196,12 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
         return
 
     all_ok = len(done) == len(scenes)
-    cfg = project.config or {}
-    if project.mode == VideoProject.Mode.SERIES or cfg.get("edit_plan"):
+    # Series หรือมีหลายคลิป (เช่น Single + คลิปที่อัปโหลดเพิ่ม) → รวมเป็นวิดีโอเดียว
+    if project.mode == VideoProject.Mode.SERIES or len(scenes) > 1:
+        cfg = project.config or {}
         music_path = None
         if cfg.get("music") and project.music_prompt.strip():
-            if not project.music_file:
+            if not project.music_file and api_key:
                 project.status = VideoProject.Status.MUSIC
                 project.save(update_fields=["status", "updated_at"])
                 try:
@@ -226,6 +227,8 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
                     project.final_file.delete(save=False)
                 project.final_file.save("final.mp4", File(fh), save=False)
             os.unlink(out)
+            cfg.pop("final_stale", None)
+            project.config = cfg
         except Exception as e:  # noqa: BLE001
             log.exception("stitch failed")
             project.error = (project.error + "\n" if project.error else "") + str(e)
@@ -244,9 +247,18 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
     log.info("project %s finished: %s", project.pk, project.status)
 
 
+def _needs_api(project: VideoProject, scenes: list[Scene]) -> bool:
+    """ต้องเรียก OpenRouter ไหม — งานที่มีแต่คลิปอัปโหลด/คลิปที่เสร็จแล้ว รวมคลิปได้โดยไม่ต้องมี API key"""
+    if any(s.status not in TERMINAL for s in scenes):
+        return True
+    cfg = project.config or {}
+    return bool(cfg.get("music") and project.music_prompt.strip() and not project.music_file)
+
+
 def process_project(project: VideoProject):
+    scenes = list(project.scenes.all())
     api_key = project.user.profile.api_key
-    if not api_key:
+    if not api_key and _needs_api(project, scenes):
         project.status, project.error = VideoProject.Status.FAILED, "ไม่มี OpenRouter API Key"
         project.save()
         return
@@ -254,8 +266,8 @@ def process_project(project: VideoProject):
         project.status = VideoProject.Status.RUNNING
         project.save(update_fields=["status", "updated_at"])
 
-    model = client.find_video_model(project.model)
-    scenes = list(project.scenes.all())
+    pending = any(s.status not in TERMINAL for s in scenes)
+    model = client.find_video_model(project.model) if pending else None
     now = timezone.now()
 
     for s in scenes:

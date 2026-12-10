@@ -6,7 +6,7 @@ from .models import Scene, VideoProject
 class SceneInline(admin.TabularInline):
     model = Scene
     extra = 0
-    fields = ("index", "status", "duration", "job_id", "cost", "error")
+    fields = ("index", "source", "original_name", "status", "duration", "job_id", "cost", "error")
     readonly_fields = fields
 
 

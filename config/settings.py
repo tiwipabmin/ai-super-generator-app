@@ -147,6 +147,10 @@ VIDEO_POLL_SECONDS = int(os.environ.get("VIDEO_POLL_SECONDS", 20))  # วิน�
 VIDEO_MAX_CONCURRENT = 3       # จำนวนฉากที่ส่งไป generate พร้อมกันต่อโปรเจกต์
 VIDEO_MAX_SCENES = 24
 VIDEO_SUBMIT_RETRIES = 2
+VIDEO_UPLOAD_EXTS = (".mp4", ".mov", ".mkv", ".webm", ".m4v")  # คลิปจากภายนอกที่อัปโหลดเข้างานได้
+VIDEO_UPLOAD_MAX_FILES = 100      # จำนวนไฟล์สูงสุดต่อการอัปโหลดหนึ่งครั้ง
+VIDEO_UPLOAD_MAX_MB = 1024        # ขนาดรวมสูงสุดต่อการอัปโหลดหนึ่งครั้ง (MB)
+VIDEO_MAX_CLIPS = 200             # จำนวนคลิปสูงสุดต่องาน (ฉากที่สร้าง + คลิปอัปโหลด)
 FFMPEG_BINARY = os.environ.get("FFMPEG_BINARY", "")  # เว้นว่าง = ใช้ ffmpeg จาก imageio-ffmpeg หรือ PATH
 # ฟอนต์ซับไตเติล (Auto-edit) — ต้องมีตัวอักษรไทย; Windows มี Tahoma, Linux ลอง "Noto Sans Thai"
 VIDEO_SUBTITLE_FONT = os.environ.get("VIDEO_SUBTITLE_FONT", "Tahoma" if os.name == "nt" else "")
@@ -163,6 +167,7 @@ RAG_CHUNK_OVERLAP = 150
 RAG_TOP_K = 6
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FILES = VIDEO_UPLOAD_MAX_FILES
 
 # ---------------------------------------------------------------------------
 # ประเภทผู้ใช้ (User roles) และสิทธิ์ — ปรับได้ตามต้องการ

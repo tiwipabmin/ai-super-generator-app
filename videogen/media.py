@@ -172,4 +172,22 @@ def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: st
                  "-movflags", "+faststart", os.path.abspath(out_path)]
         p = _run(args, timeout=1800, cwd=tmp)
     if p.returncode != 0:
-        raise RuntimeError("ตัดต่อวิดีโอไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
+        raise RuntimeError("รวมคลิปไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-800:])
+
+
+VIDEO_CONTENT_TYPES = {
+    ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime",
+    ".mkv": "video/x-matroska", ".webm": "video/webm",
+}
+
+
+def video_content_type(path: str) -> str:
+    return VIDEO_CONTENT_TYPES.get(os.path.splitext(path)[1].lower(), "video/mp4")
+
+
+def video_info(path: str) -> dict | None:
+    """ข้อมูลคลิปที่อัปโหลด — None ถ้าไม่ใช่วิดีโอที่ ffmpeg เปิดได้"""
+    info = probe(path)
+    if not info["width"] or not info["height"]:
+        return None
+    return info
