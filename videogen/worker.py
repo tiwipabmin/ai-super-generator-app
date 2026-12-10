@@ -197,7 +197,7 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
 
     all_ok = len(done) == len(scenes)
     # Series หรือมีหลายคลิป (เช่น Single + คลิปที่อัปโหลดเพิ่ม) → รวมเป็นวิดีโอเดียว
-    if project.mode == VideoProject.Mode.SERIES or len(scenes) > 1:
+    if project.mode == VideoProject.Mode.SERIES or len(scenes) > 1 or (project.config or {}).get("edit_plan"):
         cfg = project.config or {}
         music_path = None
         if cfg.get("music") and project.music_prompt.strip():

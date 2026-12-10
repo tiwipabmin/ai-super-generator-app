@@ -1,0 +1,346 @@
+"""Tests สำหรับ Auto-edit: ตรวจ schema แผนตัดต่อ, LLM planner (mock), ffmpeg render (ใช้ ffmpeg จริง), API + worker
+
+รัน: python manage.py test videogen  (เทสต์อัปโหลด/รวมคลิปอยู่ใน tests.py)
+"""
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from unittest import mock, skipUnless
+
+from django.core.files import File
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from accounts.models import User
+
+from . import editplan, media, worker
+from .models import Scene, VideoProject
+
+
+def _plan(*segments, subs=None, music=None):
+    p = {"segments": list(segments)}
+    if subs is not None:
+        p["subtitles"] = {"items": subs}
+    if music is not None:
+        p["music"] = music
+    return p
+
+
+class ValidatePlanTests(TestCase):
+    durations = [5.0, 4.0, 6.0]
+
+    def test_normalizes_defaults(self):
+        plan = editplan.validate_plan(_plan({"clip": 1, "start": 0.5, "end": 3}, {"clip": 0}), self.durations)
+        self.assertEqual(plan["version"], 1)
+        self.assertEqual(plan["segments"][0], {"clip": 1, "start": 0.5, "end": 3.0,
+                                               "transition": {"type": "cut", "duration": 0.0}})
+        # start/end ที่ไม่ระบุ = ทั้งคลิป
+        self.assertEqual((plan["segments"][1]["start"], plan["segments"][1]["end"]), (0.0, 5.0))
+        self.assertEqual(plan["subtitles"], {"burn": True, "position": "bottom", "font_size": 28, "items": []})
+        self.assertEqual(plan["music"], {"enabled": True, "volume": 0.25, "fade_in": 1.0, "fade_out": 2.0})
+
+    def test_first_segment_transition_forced_to_cut(self):
+        plan = editplan.validate_plan(_plan({"clip": 0, "start": 0, "end": 2, "transition": {"type": "fade", "duration": 1}}),
+                                      self.durations)
+        self.assertEqual(plan["segments"][0]["transition"], {"type": "cut", "duration": 0.0})
+
+    def test_transition_default_duration_and_zero_is_cut(self):
+        plan = editplan.validate_plan(_plan(
+            {"clip": 0}, {"clip": 1, "transition": {"type": "dissolve"}},
+            {"clip": 2, "transition": {"type": "fade", "duration": 0}}), self.durations)
+        self.assertEqual(plan["segments"][1]["transition"], {"type": "dissolve", "duration": 0.5})
+        self.assertEqual(plan["segments"][2]["transition"], {"type": "cut", "duration": 0.0})
+
+    def test_timeline_duration_subtracts_transitions(self):
+        plan = editplan.validate_plan(_plan(
+            {"clip": 0, "start": 1, "end": 5}, {"clip": 2, "start": 0, "end": 3, "transition": {"type": "fade", "duration": 1}},
+            {"clip": 1, "start": 0, "end": 2}), self.durations)
+        self.assertAlmostEqual(editplan.timeline_duration(plan), 4 + 3 + 2 - 1)
+
+    def test_end_slightly_past_clip_is_clamped(self):
+        plan = editplan.validate_plan(_plan({"clip": 1, "start": 0, "end": 4.03}), self.durations)
+        self.assertEqual(plan["segments"][0]["end"], 4.0)
+
+    def _errors(self, plan):
+        with self.assertRaises(editplan.PlanError) as ctx:
+            editplan.validate_plan(plan, self.durations)
+        return " | ".join(ctx.exception.errors)
+
+    def test_rejects_bad_structure(self):
+        self.assertIn("JSON object", self._errors([]))
+        self.assertIn("non-empty", self._errors({"segments": []}))
+        self.assertIn("version", self._errors({"version": 2, "segments": [{"clip": 0}]}))
+
+    def test_rejects_bad_segments(self):
+        self.assertIn("clip must be an integer", self._errors(_plan({"clip": 3})))
+        self.assertIn("clip must be an integer", self._errors(_plan({"clip": True})))
+        self.assertIn("exceeds clip 1 duration", self._errors(_plan({"clip": 1, "start": 0, "end": 4.5})))
+        self.assertIn("shorter than", self._errors(_plan({"clip": 0, "start": 2, "end": 2.1})))
+        self.assertIn("start must be >= 0", self._errors(_plan({"clip": 0, "start": -1, "end": 2})))
+        self.assertIn("numbers", self._errors(_plan({"clip": 0, "start": "0", "end": 2})))
+        self.assertIn("transition.type", self._errors(_plan({"clip": 0}, {"clip": 1, "transition": {"type": "spin"}})))
+
+    def test_rejects_transition_longer_than_neighbours(self):
+        err = self._errors(_plan({"clip": 0, "start": 0, "end": 1},
+                                 {"clip": 1, "transition": {"type": "fade", "duration": 1.5}}))
+        self.assertIn("too long", err)
+
+    def test_collects_all_errors(self):
+        with self.assertRaises(editplan.PlanError) as ctx:
+            editplan.validate_plan(_plan({"clip": 9}, {"clip": 0, "end": 99}), self.durations)
+        self.assertEqual(len(ctx.exception.errors), 2)
+
+    def test_subtitles(self):
+        plan = editplan.validate_plan(_plan({"clip": 0}, subs=[
+            {"start": 0, "end": 2, "text": "  สวัสดี\nครับ "}, {"start": 2, "end": 99, "text": "end"}]), self.durations)
+        self.assertEqual(plan["subtitles"]["items"], [{"start": 0.0, "end": 2.0, "text": "สวัสดี ครับ"},
+                                                      {"start": 2.0, "end": 5.0, "text": "end"}])  # ตัดที่ท้ายวิดีโอ
+        # LLM ส่งมาเป็น array ตรง ๆ ก็รับ
+        plan = editplan.validate_plan({"segments": [{"clip": 0}], "subtitles": [{"start": 0, "end": 1, "text": "x"}]},
+                                      self.durations)
+        self.assertEqual(len(plan["subtitles"]["items"]), 1)
+
+    def test_rejects_bad_subtitles(self):
+        self.assertIn("overlap", self._errors(_plan({"clip": 0}, subs=[{"start": 0, "end": 2, "text": "a"},
+                                                                      {"start": 1, "end": 3, "text": "b"}])))
+        self.assertIn("after the video ends", self._errors(_plan({"clip": 0}, subs=[{"start": 6, "end": 7, "text": "a"}])))
+        self.assertIn("empty", self._errors(_plan({"clip": 0}, subs=[{"start": 0, "end": 1, "text": "  "}])))
+        self.assertIn("longer than", self._errors(_plan({"clip": 0}, subs=[{"start": 0, "end": 1, "text": "x" * 201}])))
+        self.assertIn("position", self._errors({"segments": [{"clip": 0}], "subtitles": {"position": "middle"}}))
+
+    def test_rejects_bad_music(self):
+        self.assertIn("volume", self._errors(_plan({"clip": 0}, music={"volume": 2})))
+        self.assertIn("fade", self._errors(_plan({"clip": 0}, music={"fade_in": -1})))
+
+    def test_default_plan(self):
+        plan = editplan.default_plan([3.0, 4.0], 0.4)
+        self.assertEqual([(s["clip"], s["start"], s["end"]) for s in plan["segments"]], [(0, 0.0, 3.0), (1, 0.0, 4.0)])
+        self.assertEqual(plan["music"]["volume"], 0.4)
+
+
+class PlanEditTests(TestCase):
+    clips = [{"duration": 5.0, "description": "a cat wakes up", "narration": "ตื่นแล้ว"},
+             {"duration": 4.0, "description": "the cat eats"}]
+    good = {"segments": [{"clip": 1, "start": 0, "end": 3}, {"clip": 0, "start": 1, "end": 5,
+                                                              "transition": {"type": "fade", "duration": 0.5}}],
+            "subtitles": {"items": [{"start": 0, "end": 2, "text": "หิวแล้ว"}]}, "music": {"volume": 0.3}}
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_returns_validated_plan(self, chat):
+        chat.return_value = self.good
+        plan = editplan.plan_edit("k", "m", self.clips, "ตัดให้กระชับ", target_duration=6, has_music=True,
+                                  style_block="Fast cuts, no fades.")
+        self.assertEqual(plan["segments"][1]["transition"]["type"], "fade")
+        self.assertTrue(plan["music"]["enabled"])
+        api_key, model, system, user = chat.call_args.args
+        self.assertEqual((api_key, model), ("k", "m"))
+        self.assertIn('"segments"', system)  # schema อยู่ใน system prompt
+        self.assertIn("Fast cuts, no fades.", system)
+        self.assertIn("clip 0: duration 5.00s; shows: a cat wakes up; narration: \"ตื่นแล้ว\"", user)
+        self.assertIn("Target output duration: about 6s", user)
+        self.assertIn("ตัดให้กระชับ", user)
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_music_disabled_without_track(self, chat):
+        chat.return_value = self.good
+        self.assertFalse(editplan.plan_edit("k", "m", self.clips)["music"]["enabled"])
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_retries_with_validator_errors(self, chat):
+        chat.side_effect = [{"segments": [{"clip": 7}]}, self.good]
+        plan = editplan.plan_edit("k", "m", self.clips)
+        self.assertEqual(len(plan["segments"]), 2)
+        retry_prompt = chat.call_args_list[1].args[3]
+        self.assertIn("previous plan was rejected", retry_prompt)
+        self.assertIn("segments[0].clip must be an integer 0..1", retry_prompt)
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_gives_up_after_attempts(self, chat):
+        chat.return_value = {"segments": []}
+        with self.assertRaises(editplan.PlanError):
+            editplan.plan_edit("k", "m", self.clips, attempts=2)
+        self.assertEqual(chat.call_count, 2)
+
+    def test_requires_clips(self):
+        with self.assertRaises(ValueError):
+            editplan.plan_edit("k", "m", [])
+
+
+def _have_ffmpeg() -> bool:
+    try:
+        media.ffmpeg_exe()
+        return True
+    except media.FFmpegMissing:
+        return False
+
+
+def _make_clip(path, seconds, color, audio=True, size="320x240"):
+    args = [media.ffmpeg_exe(), "-hide_banner", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={size}:r=24:d={seconds}"]
+    if audio:
+        args += ["-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}"]
+    args += ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
+    args += ["-c:a", "aac", "-shortest"] if audio else []
+    subprocess.run(args + [path], check=True, capture_output=True)
+
+
+@skipUnless(_have_ffmpeg(), "ffmpeg not available")
+class RenderPlanTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.tmp = tempfile.mkdtemp()
+        cls.a = os.path.join(cls.tmp, "a.mp4")
+        cls.b = os.path.join(cls.tmp, "b.mp4")
+        cls.c = os.path.join(cls.tmp, "c (silent).mp4")  # มีช่องว่าง/วงเล็บใน path
+        cls.music = os.path.join(cls.tmp, "music.wav")
+        _make_clip(cls.a, 3, "red")
+        _make_clip(cls.b, 2, "green", size="640x360")  # คนละขนาด → ต้อง scale/pad
+        _make_clip(cls.c, 2, "blue", audio=False)
+        subprocess.run([media.ffmpeg_exe(), "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=1", cls.music],
+                       check=True, capture_output=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+        super().tearDownClass()
+
+    def _render(self, plan, music=None):
+        paths = [self.a, self.b, self.c]
+        plan = editplan.validate_plan(plan, [media.probe(p)["duration"] for p in paths])
+        out = os.path.join(self.tmp, "out.mp4")
+        media.render_plan(plan, paths, out, music)
+        return plan, media.probe(out), out
+
+    def test_trims_reorders_and_transitions(self):
+        plan, info, _ = self._render(_plan(
+            {"clip": 2, "start": 0, "end": 1.5},
+            {"clip": 0, "start": 0.5, "end": 2.5, "transition": {"type": "fade", "duration": 0.5}},
+            {"clip": 1, "start": 0, "end": 2, "transition": {"type": "cut"}},
+            {"clip": 0, "start": 0, "end": 1, "transition": {"type": "wipeleft", "duration": 0.4}},  # ใช้คลิปซ้ำ
+            subs=[{"start": 0, "end": 1.5, "text": "Hello"}, {"start": 2, "end": 3.5, "text": "ภาษาไทย"}],
+            music={"volume": 0.3, "fade_in": 0.5, "fade_out": 1}), music=self.music)
+        expected = editplan.timeline_duration(plan)
+        self.assertAlmostEqual(expected, 1.5 + 2 + 2 + 1 - 0.5 - 0.4)
+        self.assertAlmostEqual(info["duration"], expected, delta=0.15)
+        self.assertEqual((info["width"], info["height"]), (320, 240))  # ใช้ขนาดของคลิปแรกในแผน
+        self.assertTrue(info["has_audio"])
+
+    def test_soft_subtitles_track(self):
+        _, _, out = self._render(_plan({"clip": 0}, subs=[{"start": 0, "end": 1, "text": "soft"}]) |
+                                 {"subtitles": {"burn": False, "items": [{"start": 0, "end": 1, "text": "soft"}]}})
+        err = subprocess.run([media.ffmpeg_exe(), "-hide_banner", "-i", out], capture_output=True).stderr.decode()
+        self.assertIn("Subtitle: mov_text", err)
+
+    def test_stitch_still_concatenates_everything(self):
+        out = os.path.join(self.tmp, "stitched.mp4")
+        media.stitch([self.a, self.b, self.c], out, self.music, 0.2)
+        info = media.probe(out)
+        self.assertAlmostEqual(info["duration"], 7.0, delta=0.15)
+        self.assertTrue(info["has_audio"])
+
+    def test_srt_format(self):
+        path = os.path.join(self.tmp, "x.srt")
+        media.write_srt([{"start": 0, "end": 1.5, "text": "a"}, {"start": 3661.25, "end": 3662, "text": "b"}], path)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "1\n00:00:00,000 --> 00:00:01,500\na\n\n2\n01:01:01,250 --> 01:01:02,000\nb\n\n")
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class AutoEditApiTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("u", password="pw")
+        prof = self.user.profile
+        prof.api_key = "sk-test"
+        prof.save()
+        self.client.force_login(self.user)
+        self.project = VideoProject.objects.create(user=self.user, mode=VideoProject.Mode.SERIES, model="m",
+                                                   status=VideoProject.Status.COMPLETED, config={"language": "th"})
+        self.scenes = []
+        for i in range(2):
+            s = Scene.objects.create(project=self.project, index=i, prompt=f"shot {i}", status=Scene.Status.COMPLETED)
+            s.file.save(f"s{i}.mp4", File(open(os.devnull, "rb")), save=True)
+            self.scenes.append(s)
+        self.probe = mock.patch("videogen.media.probe", return_value={"duration": 4.0, "has_audio": True,
+                                                                     "width": 320, "height": 240}).start()
+        mock.patch("videogen.client.find_video_model", return_value=None).start()  # ไม่ต่อเน็ตใน test
+        self.addCleanup(mock.patch.stopall)
+
+    def _post(self, name, body):
+        return self.client.post(reverse(name, args=[self.project.pk]), json.dumps(body), content_type="application/json")
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_edit_plan_returns_plan_without_applying(self, chat):
+        chat.return_value = {"segments": [{"clip": 1, "start": 0, "end": 3}, {"clip": 0}]}
+        r = self._post("videogen:api_edit_plan", {"brief": "สั้น ๆ", "target_duration": "6"})
+        self.assertEqual(r.status_code, 200, r.content)
+        data = r.json()
+        self.assertEqual(data["duration"], 7.0)
+        self.assertEqual([c["scene_id"] for c in data["clips"]], [s.pk for s in self.scenes])
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+
+    @mock.patch("videogen.editplan.client._chat_json", return_value={"segments": [{"clip": 5}]})
+    def test_edit_plan_reports_validator_problems(self, chat):
+        r = self._post("videogen:api_edit_plan", {})
+        self.assertEqual(r.status_code, 502)
+        self.assertTrue(r.json()["problems"])
+
+    def test_apply_validates(self):
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0, "end": 10}]}})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("exceeds", r.json()["problems"][0])
+
+    def test_apply_queues_render_and_worker_uses_plan(self):
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 1}, {"clip": 0, "start": 1}]}})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.status, VideoProject.Status.RUNNING)
+        self.assertEqual(self.project.config["edit_plan_scenes"], [s.pk for s in self.scenes])
+
+        def fake_render(plan, paths, out, music_path=None, **kw):
+            with open(out, "wb") as fh:
+                fh.write(b"video")
+
+        with mock.patch("videogen.media.render_plan", side_effect=fake_render) as render, \
+                mock.patch("videogen.media.stitch") as stitch:
+            worker.process_project(self.project)
+        stitch.assert_not_called()
+        plan, paths = render.call_args.args[:2]
+        self.assertEqual([(s["clip"], s["start"]) for s in plan["segments"]], [(1, 0.0), (0, 1.0)])
+        self.assertEqual(paths, [s.file.path for s in self.scenes])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.status, VideoProject.Status.COMPLETED)
+        self.assertTrue(self.project.final_file)
+
+    def test_worker_falls_back_when_scenes_changed(self):
+        self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 1}]}})
+        self.project.refresh_from_db()
+        self.scenes[1].status = Scene.Status.FAILED
+        self.scenes[1].save()
+
+        def fake_stitch(paths, out, *a, **kw):
+            with open(out, "wb") as fh:
+                fh.write(b"video")
+
+        with mock.patch("videogen.media.render_plan") as render, \
+                mock.patch("videogen.media.stitch", side_effect=fake_stitch) as stitch:
+            worker.process_project(self.project)
+        render.assert_not_called()
+        self.assertEqual(stitch.call_args.args[0], [self.scenes[0].file.path])
+
+    def test_clear_removes_plan(self):
+        self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}})
+        self.project.status = VideoProject.Status.COMPLETED
+        self.project.save()
+        r = self._post("videogen:api_edit_plan_apply", {"clear": True})
+        self.assertEqual(r.status_code, 200)
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+        self.assertEqual(self.project.status, VideoProject.Status.RUNNING)
+
+    def test_rejects_while_active(self):
+        self.project.status = VideoProject.Status.RUNNING
+        self.project.save()
+        self.assertEqual(self._post("videogen:api_edit_plan_apply", {"clear": True}).status_code, 400)
