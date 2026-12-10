@@ -148,6 +148,8 @@ VIDEO_MAX_CONCURRENT = 3       # จำนวนฉากที่ส่งไ�
 VIDEO_MAX_SCENES = 24
 VIDEO_SUBMIT_RETRIES = 2
 FFMPEG_BINARY = os.environ.get("FFMPEG_BINARY", "")  # เว้นว่าง = ใช้ ffmpeg จาก imageio-ffmpeg หรือ PATH
+# ฟอนต์ซับไตเติล (Auto-edit) — ต้องมีตัวอักษรไทย; Windows มี Tahoma, Linux ลอง "Noto Sans Thai"
+VIDEO_SUBTITLE_FONT = os.environ.get("VIDEO_SUBTITLE_FONT", "Tahoma" if os.name == "nt" else "")
 
 # ---------------------------------------------------------------------------
 # Data Analyst / RAG

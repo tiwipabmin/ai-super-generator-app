@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
-from . import client
+from . import client, editplan, media
 from .models import PostCaption, Scene, SceneVersion, VideoProject
 from .worker import compose_prompt
 
@@ -315,6 +315,90 @@ def api_retry(request, pk):
     if not n and p.status != VideoProject.Status.PARTIAL:
         return _bad("ไม่มีฉากที่ต้องลองใหม่")
     p.status, p.error, p.seen = VideoProject.Status.QUEUED, "", False
+    p.save()
+    return JsonResponse({"ok": True})
+
+
+def _edit_sources(p: VideoProject) -> tuple[list[Scene], list[dict]]:
+    """ฉากที่เสร็จแล้ว (ลำดับเดียวกับที่ worker ใช้รวมคลิป) + ข้อมูลคลิปสำหรับวางแผนตัดต่อ"""
+    done = [s for s in p.scenes.all() if s.status == Scene.Status.COMPLETED and s.file]
+    clips = []
+    for s in done:
+        info = media.probe(s.file.path)
+        clips.append({"scene_id": s.pk, "duration": info["duration"] or float(s.duration),
+                      "description": s.prompt, "narration": s.narration})
+    return done, clips
+
+
+@login_required
+@require_POST
+def api_edit_plan(request, pk):
+    """ให้ AI วางแผนตัดต่อ (ยังไม่ render) — ผู้ใช้ดู/แก้แผนแล้วค่อยส่งไป api_edit_plan_apply"""
+    p = get_object_or_404(VideoProject, pk=pk, user=request.user)
+    try:
+        req = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return _bad("invalid json")
+    if p.is_active:
+        return _bad("งานนี้กำลังทำงานอยู่")
+    api_key = request.user.profile.api_key
+    if not api_key:
+        return _bad("ยังไม่ได้ตั้งค่า OpenRouter API Key")
+    try:
+        _, clips = _edit_sources(p)
+    except media.FFmpegMissing as e:
+        return _bad(str(e), 500)
+    if not clips:
+        return _bad("ยังไม่มีฉากที่สร้างเสร็จให้ตัดต่อ")
+    target = req.get("target_duration")
+    try:
+        target = float(target) if target not in (None, "") else None
+    except (TypeError, ValueError):
+        return _bad("target_duration ต้องเป็นตัวเลข")
+    cfg = p.config or {}
+    try:
+        plan = editplan.plan_edit(
+            api_key, _helper_model(request.user), clips, str(req.get("brief") or ""), target_duration=target,
+            language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())))
+    except editplan.PlanError as e:
+        return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
+    except (ValueError, requests.RequestException) as e:
+        return JsonResponse({"error": str(e)}, status=502)
+    return JsonResponse({"ok": True, "plan": plan, "duration": round(editplan.timeline_duration(plan), 2),
+                         "clips": [{k: c[k] for k in ("scene_id", "duration")} for c in clips]})
+
+
+@login_required
+@require_POST
+def api_edit_plan_apply(request, pk):
+    """ตรวจแผน (ที่ AI ทำหรือผู้ใช้แก้) แล้วสั่ง worker รวมคลิปใหม่ตามแผน — {"clear": true} = กลับไปต่อคลิปแบบเดิม"""
+    p = get_object_or_404(VideoProject, pk=pk, user=request.user)
+    try:
+        req = json.loads(request.body or b"{}")
+    except json.JSONDecodeError:
+        return _bad("invalid json")
+    if p.is_active:
+        return _bad("งานนี้กำลังทำงานอยู่")
+    cfg = dict(p.config or {})
+    if req.get("clear"):
+        cfg.pop("edit_plan", None)
+        cfg.pop("edit_plan_scenes", None)
+        if p.mode == VideoProject.Mode.SINGLE and p.final_file:
+            p.final_file.delete(save=False)  # คลิปเดี่ยวไม่มีไฟล์รวม — ลบผลตัดต่อเก่าทิ้ง
+    else:
+        try:
+            done, clips = _edit_sources(p)
+        except media.FFmpegMissing as e:
+            return _bad(str(e), 500)
+        if not clips:
+            return _bad("ยังไม่มีฉากที่สร้างเสร็จให้ตัดต่อ")
+        try:
+            plan = editplan.validate_plan(req.get("plan"), [c["duration"] for c in clips])
+        except editplan.PlanError as e:
+            return JsonResponse({"error": str(e), "problems": e.errors}, status=400)
+        cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, [s.pk for s in done]
+    p.config = cfg
+    p.status, p.error, p.seen = VideoProject.Status.RUNNING, "", False  # worker เห็นว่าทุกฉากเสร็จ → _finalize ใหม่
     p.save()
     return JsonResponse({"ok": True})
 
