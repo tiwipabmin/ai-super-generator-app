@@ -98,8 +98,8 @@ if os.environ.get("DB_ENGINE", "sqlite").lower() in ("postgres", "postgresql"):
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.environ.get("POSTGRES_DB", "uncle_super"),
-            "USER": os.environ.get("POSTGRES_USER", "uncle"),
+            "NAME": os.environ.get("POSTGRES_DB", "ai_super_gen"),
+            "USER": os.environ.get("POSTGRES_USER", "sgadmin"),
             "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
             "HOST": os.environ.get("POSTGRES_HOST", "127.0.0.1"),
             "PORT": os.environ.get("POSTGRES_PORT", "5432"),

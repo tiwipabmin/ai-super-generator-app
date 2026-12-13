@@ -3,11 +3,11 @@
 services:
   db:
     image: postgres:17-alpine
-    container_name: uncle-super-db
+    container_name: ai-super-gen-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-uncle_super}
-      POSTGRES_USER: ${POSTGRES_USER:-uncle}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_super_gen}
+      POSTGRES_USER: ${POSTGRES_USER:-sgadmin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?ตั้งค่า POSTGRES_PASSWORD ในไฟล์ .env ก่อน}
       TZ: Asia/Bangkok
     ports:

@@ -303,10 +303,10 @@ Django admin ดั้งเดิมอยู่ที่ `/django-admin/`
 | ตัวแปร (ใน `.env`) | ค่าเริ่มต้น | ความหมาย |
 |---|---|---|
 | `DB_ENGINE` | `sqlite` | ตั้ง `postgres` เพื่อใช้ PostgreSQL |
-| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `uncle_super` / `uncle` / – | ชื่อฐานข้อมูล ผู้ใช้ รหัสผ่าน |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `ai_super_gen` / `sgadmin` / – | ชื่อฐานข้อมูล ผู้ใช้ รหัสผ่าน |
 | `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | ที่อยู่ของ container |
 
-สำรองข้อมูล PostgreSQL: `docker exec uncle-super-db pg_dump -U uncle uncle_super > backup.sql`
+สำรองข้อมูล PostgreSQL: `docker exec ai-super-gen-db pg_dump -U sgadmin ai_super_gen > backup.sql`
 
 ---
 
