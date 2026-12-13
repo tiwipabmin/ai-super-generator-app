@@ -26,6 +26,7 @@ db.sqlite3-shm
 secret_key.txt
 .env
 .env.*
+!.env.example
 # ไฟล์ที่ผู้ใช้อัปโหลด / ภาพ / วิดีโอที่สร้าง
 media/
 # ผลจาก collectstatic (สร้างใหม่ได้เสมอ)

@@ -1,0 +1,24 @@
+# PostgreSQL สำหรับ Uncle Super App
+# เริ่ม:  docker compose up -d      หยุด:  docker compose down      (ข้อมูลยังอยู่ใน volume pgdata)
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: ai-super-gen-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_super_gen}
+      POSTGRES_USER: ${POSTGRES_USER:-sgadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?ตั้งค่า POSTGRES_PASSWORD ในไฟล์ .env ก่อน}
+      TZ: Asia/Bangkok
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"   # เปิดให้เครื่องตัวเองเท่านั้น
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

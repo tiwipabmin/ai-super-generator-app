@@ -287,6 +287,27 @@ python manage.py migrate
 
 Django admin ดั้งเดิมอยู่ที่ `/django-admin/`
 
+### ใช้ PostgreSQL บน Docker แทน SQLite
+
+ค่าเริ่มต้นยังเป็น SQLite ถ้าต้องการ PostgreSQL ให้ติดตั้ง Docker (Windows ใช้ Docker Desktop) แล้วทำดังนี้
+
+1. คัดลอก `.env.example` เป็น `.env` แล้วเปลี่ยน `POSTGRES_PASSWORD`
+2. `docker compose up -d` แล้วตรวจด้วย `docker compose ps` ต้องขึ้น `(healthy)`
+3. `pip install -r requirements.txt` แล้ว `python manage.py migrate`
+4. เปิดแอปตามปกติ (`run.bat` หรือ `python manage.py runserver`)
+
+ย้ายข้อมูลจาก `db.sqlite3` เดิม: ก่อนตั้ง `DB_ENGINE=postgres` ให้รัน
+`python manage.py dumpdata --natural-foreign --natural-primary -e contenttypes -e auth.Permission -e admin.logentry -e sessions -o data.json`
+จากนั้นทำขั้นที่ 1–3 แล้ว `python manage.py loaddata data.json` (ใช้ `secret_key.txt` เดิมเสมอ ไม่งั้น API Key ถอดรหัสไม่ได้)
+
+| ตัวแปร (ใน `.env`) | ค่าเริ่มต้น | ความหมาย |
+|---|---|---|
+| `DB_ENGINE` | `sqlite` | ตั้ง `postgres` เพื่อใช้ PostgreSQL |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `ai_super_gen` / `sgadmin` / – | ชื่อฐานข้อมูล ผู้ใช้ รหัสผ่าน |
+| `POSTGRES_HOST` / `POSTGRES_PORT` | `127.0.0.1` / `5432` | ที่อยู่ของ container |
+
+สำรองข้อมูล PostgreSQL: `docker exec ai-super-gen-db pg_dump -U sgadmin ai_super_gen > backup.sql`
+
 ---
 
 ## 7. สำรองข้อมูล ความปลอดภัย และ Git

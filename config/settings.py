@@ -79,14 +79,43 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-        # worker เบื้องหลัง (Video Generator) เขียน DB พร้อมกับหน้าเว็บ → ใช้ WAL + timeout กัน "database is locked"
-        "OPTIONS": {"timeout": 30, "init_command": "PRAGMA journal_mode=WAL;"},
+def _load_dotenv() -> None:
+    """อ่านไฟล์ .env (ถ้ามี) เข้า os.environ โดยไม่ทับค่าที่ตั้งไว้แล้ว"""
+    env_file = BASE_DIR / ".env"
+    if not env_file.exists():
+        return
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+if os.environ.get("DB_ENGINE", "sqlite").lower() in ("postgres", "postgresql"):
+    # PostgreSQL (รันด้วย docker compose up -d ดู docker-compose.yml)
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.environ.get("POSTGRES_DB", "ai_super_gen"),
+            "USER": os.environ.get("POSTGRES_USER", "sgadmin"),
+            "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
+            "HOST": os.environ.get("POSTGRES_HOST", "127.0.0.1"),
+            "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": 60,
+            "CONN_HEALTH_CHECKS": True,
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+            # worker เบื้องหลัง (Video Generator) เขียน DB พร้อมกับหน้าเว็บ → ใช้ WAL + timeout กัน "database is locked"
+            "OPTIONS": {"timeout": 30, "init_command": "PRAGMA journal_mode=WAL;"},
+        }
+    }
 
 AUTH_USER_MODEL = "accounts.User"
 
