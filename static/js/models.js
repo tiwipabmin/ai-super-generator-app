@@ -1,4 +1,4 @@
-/* Uncle Super App — Model picker (OpenRouter)
+/* AI Super Generator App — Model picker (OpenRouter)
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {

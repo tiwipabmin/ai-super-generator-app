@@ -1,4 +1,4 @@
-/* Uncle Super App — Video Generator: คลิปจากภายนอก (อัปโหลด / จัดลำดับ / รวม) */
+/* AI Super Generator App — Video Generator: คลิปจากภายนอก (อัปโหลด / จัดลำดับ / รวม) */
 (function () {
   if (!window.VG || VG.page !== "project") return;
   const $ = (s, r = document) => r.querySelector(s);

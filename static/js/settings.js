@@ -1,4 +1,4 @@
-/* Uncle Super App — Settings page */
+/* AI Super Generator App — Settings page */
 (function () {
   const keyInput = document.getElementById("id_api_key");
   const toggle = document.getElementById("toggleKey");

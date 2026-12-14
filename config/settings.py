@@ -1,5 +1,5 @@
 """
-Uncle Super App — Django settings
+AI Super Generator App — Django settings
 Developed by Uncle Engineer (https://uncle-engineer.com/)
 """
 import os
@@ -152,7 +152,7 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
-        "LOCATION": "uncle-super-app",
+        "LOCATION": "ai-super-generator-app",
     }
 }
 
@@ -160,7 +160,7 @@ CACHES = {
 # OpenRouter
 # ---------------------------------------------------------------------------
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-OPENROUTER_APP_TITLE = "Uncle Super App"
+OPENROUTER_APP_TITLE = "AI Super Generator App"
 OPENROUTER_APP_URL = "https://uncle-engineer.com/"
 OPENROUTER_MODELS_CACHE_SECONDS = 60 * 60  # แคชรายชื่อโมเดล 1 ชั่วโมง
 CHAT_HISTORY_LIMIT = 30  # จำนวนข้อความล่าสุดที่ส่งเป็นบริบทให้โมเดล

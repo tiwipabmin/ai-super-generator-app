@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Uncle Super App{% endblock %}</title>
+  <title>{% block title %}AI Super Generator App{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -18,7 +18,7 @@
     <div class="brand">
       <a href="{% url 'chat:index' %}" class="brand-link">
         <span class="logo-mark"><svg viewBox="0 0 32 32"><path d="M10 9v8a6 6 0 0 0 12 0V9" stroke="currentColor" stroke-width="3.2" fill="none" stroke-linecap="round"/></svg></span>
-        <span class="brand-text">Uncle <b>Super App</b></span>
+        <span class="brand-text">AI Super <b>Generator App</b></span>
       </a>
       <button class="icon-btn only-mobile" data-close-sidebar aria-label="ปิดเมนู">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -121,7 +121,7 @@
       box.appendChild(t);
       setTimeout(() => t.classList.add("hide"), 12000);
       if ("Notification" in window && Notification.permission === "granted") {
-        try { const n = new Notification("Uncle Super App", { body: t.textContent }); n.onclick = () => { window.focus(); location.href = item.url; }; } catch (_) {}
+        try { const n = new Notification("AI Super Generator App", { body: t.textContent }); n.onclick = () => { window.focus(); location.href = item.url; }; } catch (_) {}
       }
     }
     async function check() {

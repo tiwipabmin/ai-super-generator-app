@@ -106,7 +106,7 @@ def file_view(request, kind, pk):
     as_download = request.GET.get("download") == "1"
     ext = EXT_BY_MEDIA_TYPE.get(obj.media_type, "png")
     resp = FileResponse(fh, content_type=obj.media_type, as_attachment=as_download,
-                        filename=f"uncle-{kind}-{obj.pk}.{ext}")
+                        filename=f"ai-super-gen-{kind}-{obj.pk}.{ext}")
     resp["Content-Security-Policy"] = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox"
     resp["Cache-Control"] = "private, max-age=86400"
     return resp

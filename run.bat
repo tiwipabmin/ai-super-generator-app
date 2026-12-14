@@ -1,13 +1,13 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableExtensions
-title Uncle Super App
+title AI Super Generator App
 cd /d "%~dp0"
 set "HERE=%~dp0"
 set "PY_URL=https://www.python.org/downloads/release/python-3150/"
 
 echo ============================================================
-echo    Uncle Super App   -   Developed by Uncle Engineer
+echo    AI Super Generator App   -   Developed by Uncle Engineer
 echo    https://uncle-engineer.com/
 echo ============================================================
 echo.
@@ -168,7 +168,7 @@ goto :end_fail
 
 :venv_locked
 echo [X] ลบ .venv เดิมไม่ได้ เพราะมีโปรแกรมใช้งานอยู่
-echo     ปิดหน้าต่าง Uncle Super App / VS Code ที่เปิดอยู่ แล้วรัน run.bat ใหม่
+echo     ปิดหน้าต่าง AI Super Generator App / VS Code ที่เปิดอยู่ แล้วรัน run.bat ใหม่
 echo     หรือลบโฟลเดอร์ .venv เองแล้วรันใหม่
 goto :end_fail
 
@@ -176,7 +176,7 @@ goto :end_fail
 echo [X] สร้าง virtual environment ไม่สำเร็จ
 echo     - ลองติดตั้ง Python ใหม่จาก %PY_URL%
 echo       และติ๊ก "Add python.exe to PATH" ตอนติดตั้ง
-echo     - ถ้าโฟลเดอร์อยู่ใน OneDrive หรือโฟลเดอร์ที่ห้ามเขียน ให้ย้ายไปไว้ที่อื่น เช่น C:\UncleSuperApp
+echo     - ถ้าโฟลเดอร์อยู่ใน OneDrive หรือโฟลเดอร์ที่ห้ามเขียน ให้ย้ายไปไว้ที่อื่น เช่น C:\AISuperGeneratorApp
 goto :end_fail
 
 :pip_fail
