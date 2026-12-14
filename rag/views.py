@@ -16,7 +16,7 @@ from .models import RagChat, RagDocument, RagMessage
 
 RAG_ACCEPT = ",".join(e for e in sorted(ex.SUPPORTED_EXT) if e not in ex.IMAGE_EXT)
 
-SYSTEM = """You are "Uncle RAG", an assistant that answers questions using ONLY the provided document excerpts.
+SYSTEM = """You are "AI Super Gen RAG", an assistant that answers questions using ONLY the provided document excerpts.
 Rules:
 - Answer in the same language as the user's question (default Thai). Use clear Markdown.
 - Base every statement on the excerpts. Cite sources inline with their numbers in square brackets, e.g. [1] or [2][3], right after the fact they support.

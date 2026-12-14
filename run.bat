@@ -7,8 +7,7 @@ set "HERE=%~dp0"
 set "PY_URL=https://www.python.org/downloads/release/python-3150/"
 
 echo ============================================================
-echo    AI Super Generator App   -   Developed by Uncle Engineer
-echo    https://uncle-engineer.com/
+echo    AI Super Generator App
 echo ============================================================
 echo.
 

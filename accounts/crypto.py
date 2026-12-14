@@ -7,7 +7,7 @@ from django.conf import settings
 
 
 def _fernet() -> Fernet:
-    digest = hashlib.sha256(("uncle-super-app:" + settings.SECRET_KEY).encode()).digest()
+    digest = hashlib.sha256(("ai-super-generator:" + settings.SECRET_KEY).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(digest))
 
 

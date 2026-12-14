@@ -1,7 +1,6 @@
 """Static files ที่ต่อท้าย ?v=<เวลาแก้ไขไฟล์> อัตโนมัติ
 เบราว์เซอร์จะโหลด CSS/JS ใหม่ทันทีที่ไฟล์เปลี่ยน ไม่ต้องกด Ctrl+F5
 
-Developed by Uncle Engineer — https://uncle-engineer.com/
 """
 import os
 
