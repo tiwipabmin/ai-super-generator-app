@@ -112,7 +112,7 @@ Return ONLY a JSON object:
 filters item: {"column": "<col>", "op": "eq|neq|contains|gt|lt|gte|lte", "value": ...}
 Rules: max 4 metrics, 4 charts, 2 tables. Use exact column names. Time series → line/area with x = date column and a bucket that gives 6-30 points. Categories → bar (horizontalBar for long labels), top N with limit. pie/doughnut only for ≤ 6 parts of a whole. Use series only when comparing a few groups. If the question needs no computation (e.g. about document text), return empty lists."""
 
-ANSWER_SYSTEM = """You are "Uncle Data Analyst", an expert data analyst assistant. Answer in the same language as the user (default Thai), using clear Markdown:
+ANSWER_SYSTEM = """You are "AI Super Gen Data Analyst", an expert data analyst assistant. Answer in the same language as the user (default Thai), using clear Markdown:
 - Start with a 1-2 sentence direct answer, then key findings as bullets with concrete numbers, then insights / anomalies, then practical recommendations.
 - Numbers about tabular data MUST come from the COMPUTED RESULTS or the dataset profile — never invent or estimate figures that are not given. If something cannot be computed from the data, say so.
 - Charts and KPI cards computed by the system are already displayed above your answer — refer to them by title instead of repeating every number.
