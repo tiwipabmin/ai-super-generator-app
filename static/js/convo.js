@@ -1,4 +1,4 @@
-/* Uncle Super App — shared helpers: markdown, charts, SSE streaming, sidebar
+/* AI Super Generator App — shared helpers: markdown, charts, SSE streaming, sidebar
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {

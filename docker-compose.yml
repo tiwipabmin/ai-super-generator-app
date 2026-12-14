@@ -1,4 +1,4 @@
-# PostgreSQL สำหรับ Uncle Super App
+# PostgreSQL สำหรับ AI Super Generator App
 # เริ่ม:  docker compose up -d      หยุด:  docker compose down      (ข้อมูลยังอยู่ใน volume pgdata)
 services:
   db:

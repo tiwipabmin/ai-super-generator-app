@@ -1,4 +1,4 @@
-/* Uncle Super App — Chat (streaming via OpenRouter)
+/* AI Super Generator App — Chat (streaming via OpenRouter)
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {
@@ -190,7 +190,7 @@
     if (ev.is_new || !conversationId) {
       conversationId = ev.conversation_id;
       history.replaceState(null, "", APP.convUrl + conversationId + "/");
-      document.title = ev.title + " · Uncle Super App";
+      document.title = ev.title + " · AI Super Generator App";
       const empty = convList.querySelector(".conv-empty"); if (empty) empty.remove();
       convList.querySelectorAll(".conv-item").forEach((li) => li.classList.remove("active"));
       convList.insertAdjacentHTML("afterbegin", convItemHTML(ev.conversation_id, ev.title, true));

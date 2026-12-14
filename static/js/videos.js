@@ -1,4 +1,4 @@
-/* Uncle Super App — Video Generator (Single / Series, Prompt & Leave)
+/* AI Super Generator App — Video Generator (Single / Series, Prompt & Leave)
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {

@@ -8,7 +8,7 @@ from .models import User, UserSettings
 class UserAdmin(BaseUserAdmin):
     list_display = ("username", "email", "role", "is_active", "is_staff", "date_joined")
     list_filter = ("role", "is_active", "is_staff")
-    fieldsets = BaseUserAdmin.fieldsets + (("Uncle Super App", {"fields": ("role",)}),)
+    fieldsets = BaseUserAdmin.fieldsets + (("AI Super Generator App", {"fields": ("role",)}),)
 
 
 @admin.register(UserSettings)

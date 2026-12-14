@@ -157,7 +157,7 @@ def user_create(request):
     request.session["created_user"] = {
         "username": user.username, "email": user.email, "password": password if generated else "", "generated": generated,
         "login_url": login_url,
-        "message": (f"บัญชี Uncle Super App ของคุณพร้อมใช้งานแล้ว\n\nเข้าสู่ระบบที่: {login_url}\nชื่อผู้ใช้: {user.username}\n"
+        "message": (f"บัญชี AI Super Generator App ของคุณพร้อมใช้งานแล้ว\n\nเข้าสู่ระบบที่: {login_url}\nชื่อผู้ใช้: {user.username}\n"
                     + (f"รหัสผ่านชั่วคราว: {password}\n\nกรุณาเปลี่ยนรหัสผ่านที่เมนู ตั้งค่า → เปลี่ยนรหัสผ่าน หลังเข้าสู่ระบบครั้งแรก" if generated else
                        "รหัสผ่าน: (แจ้งแยกต่างหาก)")),
     }
@@ -178,14 +178,14 @@ def reset_link_create(request, pk):
     name = target.get_full_name() or target.username
     request.session["issued_reset_link"] = {
         "user_id": target.pk, "username": target.username, "email": target.email, "url": url, "expires": expires,
-        "mail_subject": "ลิงก์ตั้งรหัสผ่านใหม่ - Uncle Super App",
+        "mail_subject": "ลิงก์ตั้งรหัสผ่านใหม่ - AI Super Generator App",
         "mail_body": (
             f"สวัสดีคุณ {name}\n\n"
-            f"ตามที่คุณแจ้งลืมรหัสผ่าน Uncle Super App (ชื่อผู้ใช้: {target.username})\n"
+            f"ตามที่คุณแจ้งลืมรหัสผ่าน AI Super Generator App (ชื่อผู้ใช้: {target.username})\n"
             f"กดลิงก์ด้านล่างเพื่อตั้งรหัสผ่านใหม่:\n\n{url}\n\n"
             f"- ลิงก์ใช้ได้ครั้งเดียว และหมดอายุ {expires}\n"
             f"- หากคุณไม่ได้ขอรีเซ็ตรหัสผ่าน กรุณาแจ้งผู้ดูแลระบบ\n\n"
-            f"ผู้ดูแลระบบ Uncle Super App"
+            f"ผู้ดูแลระบบ AI Super Generator App"
         ),
     }
     messages.success(request, f"สร้างลิงก์รีเซ็ตรหัสผ่านให้ {target.username} แล้ว — คัดลอกแล้วส่งให้ผู้ใช้")

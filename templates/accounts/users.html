@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% load static %}
-{% block title %}จัดการผู้ใช้ · Uncle Super App{% endblock %}
+{% block title %}จัดการผู้ใช้ · AI Super Generator App{% endblock %}
 {% block main %}
 <header class="page-head">
   <button class="icon-btn only-mobile" data-open-sidebar aria-label="เมนู"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
@@ -47,7 +47,7 @@
     {% endif %}
     <textarea id="createdMsg" class="input textarea mono-soft" rows="6" readonly>{{ created.message }}</textarea>
     <div class="issue-actions">
-      {% if created.email %}<a class="btn btn-primary" href="mailto:{{ created.email }}?subject={{ 'บัญชี Uncle Super App ของคุณ'|urlencode }}&body={{ created.message|urlencode }}">เปิดโปรแกรมอีเมลถึง {{ created.email }}</a>{% endif %}
+      {% if created.email %}<a class="btn btn-primary" href="mailto:{{ created.email }}?subject={{ 'บัญชี AI Super Generator App ของคุณ'|urlencode }}&body={{ created.message|urlencode }}">เปิดโปรแกรมอีเมลถึง {{ created.email }}</a>{% endif %}
       <button type="button" class="btn btn-ghost" data-copy="#createdMsg">คัดลอกข้อความทั้งหมด</button>
     </div>
   </section>

@@ -1,4 +1,4 @@
-/* Uncle Super App — RAG (ถามจากเอกสาร)
+/* AI Super Generator App — RAG (ถามจากเอกสาร)
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {

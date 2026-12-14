@@ -1,4 +1,4 @@
-/* Uncle Super App — Image Generator + Gallery
+/* AI Super Generator App — Image Generator + Gallery
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {
@@ -426,7 +426,7 @@
   const sessList = $("#sessList");
   function addSession(id, title) {
     history.replaceState(null, "", `${IMG.sessionUrl}${id}/`);
-    document.title = `${title} · Image Generator · Uncle Super App`;
+    document.title = `${title} · Image Generator · AI Super Generator App`;
     const emptyLi = $(".conv-empty", sessList); if (emptyLi) emptyLi.remove();
     $$(".conv-item", sessList).forEach((li) => li.classList.remove("active"));
     sessList.insertAdjacentHTML("afterbegin", `<li class="conv-item active" data-id="${id}"><a href="${IMG.sessionUrl}${id}/" class="conv-link" title="${esc(title)}">${esc(title)}</a>

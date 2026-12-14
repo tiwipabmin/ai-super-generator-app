@@ -1,4 +1,4 @@
-/* Uncle Super App — หน้าจัดการผู้ใช้ (เพิ่มผู้ใช้ / ลิงก์รีเซ็ตรหัสผ่าน)
+/* AI Super Generator App — หน้าจัดการผู้ใช้ (เพิ่มผู้ใช้ / ลิงก์รีเซ็ตรหัสผ่าน)
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {

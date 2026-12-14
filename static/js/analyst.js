@@ -1,4 +1,4 @@
-/* Uncle Super App — Data Analyst
+/* AI Super Generator App — Data Analyst
  * Developed by Uncle Engineer — https://uncle-engineer.com/
  */
 (function () {
