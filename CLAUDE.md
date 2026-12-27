@@ -1,0 +1,75 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## กฎการทำงาน (ต้องทำตามเสมอ)
+
+- สื่อสารกับผู้ใช้เป็นภาษาไทยเท่านั้น ทั้งข้อความและเอกสาร
+- การแก้โค้ดให้แตก branch จาก `dev` และเปิด PR เข้า `dev` ไม่ใช่ `main`
+- ถ้างานที่ทำทำให้เนื้อหาใน `CLAUDE.md` ไม่ตรงกับโค้ด ให้อัปเดตไฟล์ใน PR เดียวกัน
+
+## Overview
+
+Multi-user Django app (chat, image generation, video generation, data analysis, RAG) where every AI call goes through **OpenRouter** using each user's own API key. UI text, code comments, docstrings and `README.md` are in Thai; keep new user-facing strings and comments in Thai. The README is the end-user manual (setup, every page, env vars, production), so update it when user-visible behaviour or settings change.
+
+The project's goal is an AI video editor: generate clips from a prompt or upload existing ones, have AI edit them into a finished video, and learn from earlier videos. The learning part does not exist in the code yet, and OpenRouter is the only AI provider.
+
+## Commands
+
+Use the project virtualenv (`venv/` on Linux here; `run.bat` creates `.venv/` on Windows).
+
+```bash
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser            # first time only
+python manage.py runserver 0.0.0.0:8000     # also starts the video worker thread
+python manage.py run_video_worker           # standalone worker; pair with VIDEO_WORKER_AUTOSTART=0
+
+python manage.py test                                    # all tests
+python manage.py test videogen.tests_autoedit            # one module
+python manage.py test videogen.tests.ClipUploadTests     # one class (append .test_name for one test)
+DB_ENGINE=sqlite python manage.py test                   # force SQLite when .env selects Postgres
+```
+
+Tests exist only in `videogen/` and run real ffmpeg (bundled through `imageio-ffmpeg`). There is no linter or build step; frontend files are served as is.
+
+**Never run Prettier on `templates/**/*.html`**: it wraps Django tags across lines and breaks them (hence `.prettierignore`).
+
+### Database
+
+SQLite (WAL mode) by default. `DB_ENGINE=postgres` in `.env` switches to the Postgres container from `docker compose up -d`; code must work on both. The container is `ai-super-gen-db`; its default database is `ai_super_gen` and user `sgadmin`, so pass the database explicitly: `docker exec -it ai-super-gen-db psql -U sgadmin -d ai_super_gen`.
+
+`config/settings.py` loads `.env` partway through the file, *after* `SECRET_KEY`, `DEBUG`, `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, `SITE_URL` and `PASSWORD_RESET_LINK_HOURS` are read. Those only respond to real environment variables, not `.env`.
+
+## Architecture
+
+### Shared pieces the feature apps depend on
+
+- `chat/openrouter.py` is the base OpenRouter client: headers, Thai-friendly error messages, cached model list, `is_free_model`, `stream_chat`. `imagegen/client.py`, `videogen/client.py`, `rag/indexer.py` and `analyst/engine.py` import its `_headers` / `_error_message` despite the underscore, so changing those affects every app.
+- `docparse/` (not a Django app) extracts text and tables from uploads for both `analyst` and `rag`. It is deliberately pure Python: no pandas or numpy.
+- Frontend is vanilla JS with no bundler. Templates pass URLs, CSRF token and flags through a page global, then load the page script: `window.APP` (chat, settings), `window.IMG` (images), `window.VG` (videos), `window.PAGE` (analyst, RAG). `static/js/convo.js` (`window.Convo`: toast, `postJSON`, markdown, charts, SSE, sidebar) is shared by analyst and RAG only; `static/js/models.js` (`ModelPicker`) by chat, settings, analyst and RAG. Images and videos have their own pickers and helpers. Third-party libraries are vendored in `static/vendor/`.
+
+### Users, permissions and keys
+
+- Capabilities come from `ROLE_PERMISSIONS` in settings, exposed as properties on `accounts.User` (`can_use_paid_models`, `daily_message_limit`, `can_manage_users`). Endpoints that call a model must enforce this on the server; the picker UI is not the gate. `daily_message_limit` counts and limits AI Chat messages only.
+- `user.profile` is a get-or-create for `UserSettings`; its `api_key` property encrypts and decrypts with a key derived from `SECRET_KEY`. Changing the secret (`secret_key.txt` or `DJANGO_SECRET_KEY`) makes all stored keys silently decrypt to `""`, and so does changing the `"ai-super-generator:"` prefix in `accounts/crypto.py`.
+- Media has no public URL. Files are served by views that check ownership, and queries are always scoped to `request.user`.
+- Files on disk are removed by `post_delete` signals in `models.py` of the apps that store files (`imagegen`, `videogen`, `analyst`, `rag`).
+
+### Background work (no Celery or external queue)
+
+**Video**: `videogen/worker.py` polls the DB and advances each active `VideoProject`: submit pending `Scene`s, poll the OpenRouter jobs, download, then `_finalize` (generate music, stitch with ffmpeg). All state lives in the DB, so a restart resumes work. Views never render; they change statuses and the worker picks the project up. `VideogenConfig.ready()` starts the thread only under `runserver`; any other server needs `run_video_worker` as a separate process.
+
+- Uploaded clips are also `Scene` rows (`source="upload"`, already completed), so generated and uploaded clips share ordering and merging. Projects made only of uploads have `model == UPLOAD_MODEL` and need no API key.
+- Regenerating a scene archives the old clip as a `SceneVersion`.
+- Auto-edit is API only; there is no button in the web UI yet. `POST /videos/api/projects/<id>/edit-plan/` has an LLM draft a JSON plan, which `editplan.py` validates and returns without saving. `POST .../edit-plan/apply/` validates the (possibly edited) plan and stores it in `project.config["edit_plan"]`, then the worker renders it with `media.render_plan`. `{"clear": true}` goes back to a plain stitch. The plan is tied to exact scene ids (`edit_plan_scenes`); if they or the clip durations no longer match, `_render_final` falls back to a plain `media.stitch`.
+
+**RAG**: `rag/indexer.py` runs one daemon thread per document (extract, chunk, embed). Documents stuck in `processing` after a restart are resumed when the chat is next opened or polled (`resume_stuck`).
+
+The RAG search index, model-list cache (`LocMemCache`) and set of active indexing jobs are all per-process memory.
+
+### Analyst and RAG answers
+
+- **Analyst** (`analyst/engine.py`): the LLM returns a JSON analysis plan, `docparse/tables.py` computes it over all the real rows, then the LLM writes the answer from those results. Keep calculation in Python; the model must not produce the numbers itself.
+- **RAG** (`rag/search.py`): BM25 plus embedding similarity, merged by reciprocal rank fusion. Thai is tokenised as character bigrams because it has no spaces between words. Without usable embeddings it falls back to keyword search.
+- Chat, analyst and RAG stream replies as Server-Sent Events from `StreamingHttpResponse`, using `{"type": ...}` events consumed by the page JS.
