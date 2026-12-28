@@ -12,13 +12,14 @@ from django.core.files.base import ContentFile
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_GET, require_POST
 
 from chat import openrouter
 from chat.views import _fallback_free_model
 
 from . import client, editplan, media
-from .models import PostCaption, Scene, SceneVersion, VideoProject
+from .models import EditPlan, PostCaption, Scene, SceneVersion, VideoProject, close_applied_plans
 from .worker import compose_prompt
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,24 @@ def project_detail(request, pk):
         "voice": (project.config or {}).get("audio_mode") == "voice",
         "ar_css": ((project.config or {}).get("aspect_ratio") or "16:9").replace(":", " / "),
         "captions": _latest_captions(project),
+        "autoedit": _autoedit_context(request.user, project, scenes),
     })
+
+
+def _autoedit_context(user, project: VideoProject, scenes: list[Scene]) -> dict:
+    """ข้อมูลสำหรับส่วน "ตัดต่อด้วย AI" ในหน้างาน (ส่งให้ static/js/autoedit.js ผ่าน json_script)"""
+    done = [s for s in scenes if s.status == Scene.Status.COMPLETED and s.file]
+    plans = list(project.edit_plans.all()[:20])
+    return {
+        "allowed": user.can_use_paid_models,
+        "has_api_key": user.profile.has_api_key,
+        "clips": [{"scene_id": s.pk, "duration": float(s.duration),
+                   "label": f"{'คลิป' if s.is_upload else 'ฉาก'} {s.index + 1}"} for s in done],
+        "applied_id": (project.config or {}).get("edit_plan_id") if (project.config or {}).get("edit_plan") else None,
+        "has_plan": bool((project.config or {}).get("edit_plan")),
+        "plans": [pl.as_dict() for pl in plans],
+        "transitions": list(editplan.TRANSITIONS),
+    }
 
 
 def _slug(title: str) -> str:
@@ -387,22 +405,37 @@ def api_edit_plan(request, pk):
     except (TypeError, ValueError):
         return _bad("target_duration ต้องเป็นตัวเลข")
     cfg = p.config or {}
+    brief, model = str(req.get("brief") or "")[:2000], _helper_model(request.user)
     try:
         plan = editplan.plan_edit(
-            api_key, _helper_model(request.user), clips, str(req.get("brief") or ""), target_duration=target,
+            api_key, model, clips, brief, target_duration=target,
             language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())))
     except editplan.PlanError as e:
         return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
     except (ValueError, requests.RequestException) as e:
         return JsonResponse({"error": str(e)}, status=502)
-    return JsonResponse({"ok": True, "plan": plan, "duration": round(editplan.timeline_duration(plan), 2),
+    draft = EditPlan.objects.create(project=p, brief=brief, target_duration=target, model=model[:200],
+                                    scene_ids=[c["scene_id"] for c in clips], ai_plan=plan)
+    return JsonResponse({"ok": True, "plan_id": draft.pk, "plan": plan, "duration": round(editplan.timeline_duration(plan), 2),
                          "clips": [{k: c[k] for k in ("scene_id", "duration")} for c in clips]})
+
+
+def _same_plan(a: dict, b: dict, durations: list[float]) -> bool:
+    """เทียบแผนหลัง normalize (ผู้ใช้ไม่ได้แก้อะไร = ค่าเท่ากันหลังเติมค่าเริ่มต้น)"""
+    try:
+        return editplan.validate_plan(a, durations) == b
+    except editplan.PlanError:
+        return False
 
 
 @login_required
 @require_POST
 def api_edit_plan_apply(request, pk):
-    """ตรวจแผน (ที่ AI ทำหรือผู้ใช้แก้) แล้วสั่ง worker รวมคลิปใหม่ตามแผน — {"clear": true} = กลับไปต่อคลิปแบบเดิม"""
+    """ตรวจแผน (ที่ AI ทำหรือผู้ใช้แก้) แล้วสั่ง worker รวมคลิปใหม่ตามแผน — {"clear": true} = กลับไปต่อคลิปแบบเดิม
+
+    {"plan": {...}, "plan_id": n} — plan_id คือแผนในประวัติที่แผนนี้มาจาก (ร่างของ AI หรือแผนเก่าที่เปิดมาแก้ต่อ)
+    ทุกครั้งที่สั่งใช้จะถูกบันทึกเป็น EditPlan สถานะ "ใช้อยู่" และแผนที่ใช้อยู่ก่อนหน้าเปลี่ยนเป็น "ถูกแทนที่"
+    """
     p = get_object_or_404(VideoProject, pk=pk, user=request.user)
     try:
         req = json.loads(request.body or b"{}")
@@ -414,6 +447,8 @@ def api_edit_plan_apply(request, pk):
     if req.get("clear"):
         cfg.pop("edit_plan", None)
         cfg.pop("edit_plan_scenes", None)
+        cfg.pop("edit_plan_id", None)
+        close_applied_plans(p, EditPlan.Status.CLEARED)
         if p.mode == VideoProject.Mode.SINGLE and p.final_file:
             p.final_file.delete(save=False)  # คลิปเดี่ยวไม่มีไฟล์รวม — ลบผลตัดต่อเก่าทิ้ง
     else:
@@ -426,11 +461,32 @@ def api_edit_plan_apply(request, pk):
             return _bad(str(e), 500)
         if not clips:
             return _bad("ยังไม่มีฉากที่สร้างเสร็จให้ตัดต่อ")
+        scene_ids = [s.pk for s in done]
+        source = None
+        if req.get("plan_id") not in (None, ""):
+            pid = str(req.get("plan_id"))
+            source = EditPlan.objects.filter(pk=int(pid), project=p).first() if pid.isdigit() else None
+            if source is None:
+                return _bad("ไม่พบแผนนี้ในประวัติของงาน", 404)
+            if list(source.scene_ids or []) != scene_ids:
+                return _bad("คลิปเปลี่ยนไปหลังจากวางแผนนี้ (ลำดับ เพิ่ม หรือลบคลิป) — ให้ AI วางแผนใหม่")
         try:
             plan = editplan.validate_plan(req.get("plan"), [c["duration"] for c in clips])
         except editplan.PlanError as e:
             return JsonResponse({"error": str(e), "problems": e.errors}, status=400)
-        cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, [s.pk for s in done]
+        cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, scene_ids
+        close_applied_plans(p, EditPlan.Status.REPLACED)
+        now = timezone.now()
+        if source is not None and source.status == EditPlan.Status.DRAFT:
+            record = source  # ร่างของ AI ที่ยังไม่เคยใช้ → บันทึกฉบับที่สั่งใช้ลงแถวเดิม
+        else:  # แผนเก่าที่เปิดมาใช้ซ้ำ/แก้ต่อ หรือแผนที่เขียนเองผ่าน API → แถวใหม่ (เก็บร่างของ AI ต้นทางไว้ด้วย)
+            record = EditPlan(project=p, scene_ids=scene_ids, brief=source.brief if source else "",
+                              target_duration=source.target_duration if source else None,
+                              model=source.model if source else "", ai_plan=source.ai_plan if source else None)
+        record.status, record.final_plan, record.applied_at, record.closed_at = EditPlan.Status.APPLIED, plan, now, None
+        record.edited = record.ai_plan is None or not _same_plan(record.ai_plan, plan, [c["duration"] for c in clips])
+        record.save()
+        cfg["edit_plan_id"] = record.pk
     p.config = cfg
     p.status, p.error, p.seen = VideoProject.Status.RUNNING, "", False  # worker เห็นว่าทุกฉากเสร็จ → _finalize ใหม่
     p.save()
