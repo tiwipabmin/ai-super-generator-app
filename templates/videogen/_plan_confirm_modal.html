@@ -1,0 +1,14 @@
+<div class="modal" id="planConfirm" aria-hidden="true">
+  <div class="modal-backdrop" data-plan-choice=""></div>
+  <div class="modal-panel narrow-panel" role="dialog" aria-modal="true" aria-labelledby="planConfirmTitle">
+    <div class="modal-head">
+      <div><h2 id="planConfirmTitle">✂️ แผนตัดต่อ AI ไม่ตรงกับคลิปแล้ว</h2><p class="muted small" id="planConfirmText"></p></div>
+      <button class="icon-btn" type="button" data-plan-choice="" aria-label="ปิด"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-body plan-confirm-actions">
+      <button type="button" class="btn btn-primary" data-plan-choice="keep" id="planKeep">ใช้แผนตัดต่อเดิม</button>
+      <button type="button" class="btn btn-secondary" data-plan-choice="drop">รวมตามลำดับที่เห็น (ไม่ใช้แผน)</button>
+      <button type="button" class="btn btn-ghost" data-plan-choice="">ยกเลิก</button>
+    </div>
+  </div>
+</div>

@@ -14,6 +14,9 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
+from chat import openrouter
+from chat.views import _fallback_free_model
+
 from . import client, editplan, media
 from .models import PostCaption, Scene, SceneVersion, VideoProject
 from .worker import compose_prompt
@@ -24,7 +27,20 @@ IMAGE_MAGIC = {b"\x89PNG": "png", b"\xff\xd8\xff": "jpg", b"RIFF": "webp"}
 
 
 def _helper_model(user) -> str:
-    return user.profile.default_model or "openrouter/auto"
+    """โมเดลของตัวช่วย AI (ช่วยคิด prompt, แก้ฉาก, คำอธิบาย, แปล) — Member ใช้ได้เฉพาะโมเดลฟรี"""
+    default = user.profile.default_model
+    if user.can_use_paid_models:
+        return default or "openrouter/auto"
+    if default and openrouter.is_free_model(default):
+        return default
+    return _fallback_free_model()
+
+
+def _edit_plan_forbidden(user):
+    """AI Auto-edit (วางแผน/สั่งใช้แผน) เปิดให้เฉพาะบัญชีที่ใช้โมเดลเสียเงินได้ — คืน response 403 หรือ None"""
+    if user.can_use_paid_models:
+        return None
+    return _bad(f"บัญชีประเภท {user.get_role_display()} ใช้ AI Auto-edit ไม่ได้ — ติดต่อผู้ดูแลเพื่ออัปเกรดเป็น Pro", 403)
 
 
 def _sidebar(user):
@@ -347,6 +363,9 @@ def _edit_sources(p: VideoProject) -> tuple[list[Scene], list[dict]]:
 def api_edit_plan(request, pk):
     """ให้ AI วางแผนตัดต่อ (ยังไม่ render) — ผู้ใช้ดู/แก้แผนแล้วค่อยส่งไป api_edit_plan_apply"""
     p = get_object_or_404(VideoProject, pk=pk, user=request.user)
+    denied = _edit_plan_forbidden(request.user)
+    if denied:
+        return denied
     try:
         req = json.loads(request.body or b"{}")
     except json.JSONDecodeError:
@@ -398,6 +417,9 @@ def api_edit_plan_apply(request, pk):
         if p.mode == VideoProject.Mode.SINGLE and p.final_file:
             p.final_file.delete(save=False)  # คลิปเดี่ยวไม่มีไฟล์รวม — ลบผลตัดต่อเก่าทิ้ง
     else:
+        denied = _edit_plan_forbidden(request.user)  # {"clear": true} ยังทำได้ทุกบัญชี
+        if denied:
+            return denied
         try:
             done, clips = _edit_sources(p)
         except media.FFmpegMissing as e:

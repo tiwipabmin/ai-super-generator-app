@@ -161,23 +161,34 @@ def _poll_scene(project: VideoProject, scene: Scene, api_key: str):
 # ---------------------------------------------------------------------------
 # project steps
 # ---------------------------------------------------------------------------
-def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict) -> None:
-    """มีแผน Auto-edit ที่ผู้ใช้สั่ง → ทำตามแผน, ไม่มี/แผนใช้ไม่ได้กับคลิปชุดนี้ → ต่อคลิปแบบเดิม"""
-    paths = [s.file.path for s in done]
+def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict) -> str:
+    """มีแผน Auto-edit ที่ผู้ใช้สั่ง → ทำตามแผน, ไม่มี/แผนใช้ไม่ได้กับคลิปชุดนี้ → ต่อคลิปแบบเดิม
+
+    แผนอ้างคลิปตาม id ฉากใน edit_plan_scenes (ลำดับตอนสั่งใช้แผน) ไม่ใช่ลำดับปัจจุบัน
+    — การสลับลำดับ/เพิ่มคลิปถูกถามผู้ใช้ก่อนแล้วใน clips.api_merge
+    คืนข้อความเตือนเมื่อต้องทิ้งแผน ("" = ไม่มี) เพื่อแสดงให้ผู้ใช้เห็น
+    """
     plan = cfg.get("edit_plan")
-    if plan and cfg.get("edit_plan_scenes") != [s.pk for s in done]:
-        log.warning("edit plan was made for a different set of scenes, falling back to plain stitch")
-        plan = None
+    warning = ""
     if plan:
-        infos = [media.probe(p) for p in paths]
-        try:
-            plan = editplan.validate_plan(plan, [i["duration"] or 5.0 for i in infos])
-        except editplan.PlanError as e:
-            log.warning("stored edit plan no longer fits the clips, falling back to plain stitch: %s", e)
+        by_id = {s.pk: s for s in done}
+        plan_ids = cfg.get("edit_plan_scenes") or []
+        if plan_ids and all(i in by_id for i in plan_ids):
+            paths = [by_id[i].file.path for i in plan_ids]
+            infos = [media.probe(p) for p in paths]
+            try:
+                plan = editplan.validate_plan(plan, [i["duration"] or 5.0 for i in infos])
+            except editplan.PlanError as e:
+                log.warning("stored edit plan no longer fits the clips, falling back to plain stitch: %s", e)
+                warning = "แผนตัดต่อ AI ใช้กับความยาวคลิปปัจจุบันไม่ได้ จึงรวมแบบต่อคลิปตามลำดับแทน — ให้ AI วางแผนใหม่ได้"
+            else:
+                media.render_plan(plan, paths, out, music_path, infos=infos)
+                return ""
         else:
-            media.render_plan(plan, paths, out, music_path, infos=infos)
-            return
-    media.stitch(paths, out, music_path, float(cfg.get("music_volume", 0.25)))
+            log.warning("edit plan refers to scenes that are no longer completed, falling back to plain stitch")
+            warning = "คลิปบางคลิปในแผนตัดต่อ AI ไม่มีแล้วหรือยังไม่เสร็จ จึงรวมแบบต่อคลิปตามลำดับแทน — ให้ AI วางแผนใหม่ได้"
+    media.stitch([s.file.path for s in done], out, music_path, float(cfg.get("music_volume", 0.25)))
+    return warning
 
 
 def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
@@ -221,7 +232,9 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
         try:
             with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
                 out = tmp.name
-            _render_final(done, out, music_path, cfg)
+            warning = _render_final(done, out, music_path, cfg)
+            if warning:
+                project.error = (project.error + "\n" if project.error else "") + warning
             with open(out, "rb") as fh:
                 if project.final_file:
                     project.final_file.delete(save=False)
