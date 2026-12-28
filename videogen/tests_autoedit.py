@@ -250,7 +250,7 @@ class RenderPlanTests(TestCase):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class AutoEditApiTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user("u", password="pw")
+        self.user = User.objects.create_user("u", password="pw", role=User.Role.PRO)
         prof = self.user.profile
         prof.api_key = "sk-test"
         prof.save()
@@ -329,6 +329,8 @@ class AutoEditApiTests(TestCase):
             worker.process_project(self.project)
         render.assert_not_called()
         self.assertEqual(stitch.call_args.args[0], [self.scenes[0].file.path])
+        self.project.refresh_from_db()
+        self.assertIn("แผนตัดต่อ AI", self.project.error)  # แจ้งผู้ใช้ว่าไม่ได้ใช้แผน
 
     def test_clear_removes_plan(self):
         self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}})
@@ -344,3 +346,100 @@ class AutoEditApiTests(TestCase):
         self.project.status = VideoProject.Status.RUNNING
         self.project.save()
         self.assertEqual(self._post("videogen:api_edit_plan_apply", {"clear": True}).status_code, 400)
+
+    # ---------- สิทธิ์: Member ใช้ AI Auto-edit ไม่ได้ ----------
+    @mock.patch("videogen.client._chat_json")
+    def test_member_cannot_plan_or_apply(self, chat):
+        self.user.role = User.Role.MEMBER
+        self.user.save()
+        r = self._post("videogen:api_edit_plan", {"brief": "x"})
+        self.assertEqual(r.status_code, 403)
+        chat.assert_not_called()  # ไม่เรียก AI = ไม่มีค่าใช้จ่าย
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}})
+        self.assertEqual(r.status_code, 403)
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+        self.assertEqual(self._post("videogen:api_edit_plan_apply", {"clear": True}).status_code, 200)
+
+    # ---------- รวมคลิปเมื่อแผนไม่ตรงกับคลิปแล้ว → ต้องถามผู้ใช้ก่อน ----------
+    def _apply_and_render(self, plan):
+        self.assertEqual(self._post("videogen:api_edit_plan_apply", {"plan": plan}).status_code, 200)
+        with mock.patch("videogen.media.render_plan", side_effect=self._fake_out), mock.patch("videogen.media.stitch"):
+            worker.process_project(VideoProject.objects.get(pk=self.project.pk))
+        self.project.refresh_from_db()
+
+    @staticmethod
+    def _fake_out(*args, **kw):
+        with open(args[2], "wb") as fh:
+            fh.write(b"video")
+
+    def _reorder(self, ids):
+        r = self._post("videogen:api_clips_order", {"order": ids})
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_merge_asks_before_dropping_plan_after_reorder(self):
+        self._apply_and_render({"segments": [{"clip": 0}, {"clip": 1, "start": 1}]})
+        a, b = [s.pk for s in self.scenes]
+        self._reorder([b, a])
+        r = self._post("videogen:api_merge", {})
+        self.assertEqual(r.status_code, 409)
+        self.assertTrue(r.json()["needs_confirm"])
+        self.assertTrue(r.json()["can_keep"])
+        self.assertTrue(r.json()["reordered"])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.status, VideoProject.Status.COMPLETED)  # ยังไม่เริ่มรวม
+        self.assertIn("edit_plan", self.project.config)
+
+        # ใช้แผนเดิม → render ตามลำดับฉากในแผน (a แล้ว b) ไม่ใช่ลำดับใหม่
+        self.assertEqual(self._post("videogen:api_merge", {"edit_plan": "keep"}).status_code, 200)
+        with mock.patch("videogen.media.render_plan", side_effect=self._fake_out) as render, \
+                mock.patch("videogen.media.stitch") as stitch:
+            worker.process_project(VideoProject.objects.get(pk=self.project.pk))
+        stitch.assert_not_called()
+        self.assertEqual(render.call_args.args[1], [s.file.path for s in self.scenes])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.error, "")
+
+    def test_merge_drop_plan_stitches_current_order(self):
+        self._apply_and_render({"segments": [{"clip": 0}]})
+        a, b = [s.pk for s in self.scenes]
+        self._reorder([b, a])
+        self.assertEqual(self._post("videogen:api_merge", {"edit_plan": "drop"}).status_code, 200)
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+        self.assertNotIn("edit_plan_scenes", self.project.config)
+
+    def test_merge_cannot_keep_plan_when_clip_removed(self):
+        extra = Scene.objects.create(project=self.project, index=2, prompt="x", status=Scene.Status.COMPLETED)
+        extra.file.save("s2.mp4", File(open(os.devnull, "rb")), save=True)
+        self._apply_and_render({"segments": [{"clip": 2}, {"clip": 0}]})
+        extra.delete()
+        r = self._post("videogen:api_merge", {"edit_plan": "keep"})
+        self.assertEqual(r.status_code, 409)
+        self.assertFalse(r.json()["can_keep"])
+        self.assertEqual(r.json()["missing"], 1)
+
+    def test_merge_without_changes_needs_no_confirm(self):
+        self._apply_and_render({"segments": [{"clip": 1}, {"clip": 0}]})
+        self.assertEqual(self._post("videogen:api_merge", {}).status_code, 200)
+
+
+class HelperModelTests(TestCase):
+    """ตัวช่วย AI ของ Video Generator — Member ใช้ได้เฉพาะโมเดลฟรี"""
+
+    def _user(self, role, model):
+        u = User.objects.create_user(f"h{User.objects.count()}", password="pw", role=role)
+        prof = u.profile
+        prof.default_model = model
+        prof.save()
+        return u
+
+    @mock.patch("videogen.views._fallback_free_model", return_value="free/fallback:free")
+    @mock.patch("videogen.views.openrouter.is_free_model", side_effect=lambda m: m.endswith(":free"))
+    def test_member_gets_free_model_only(self, _free, _fallback):
+        from .views import _helper_model
+        self.assertEqual(_helper_model(self._user(User.Role.MEMBER, "paid/model")), "free/fallback:free")
+        self.assertEqual(_helper_model(self._user(User.Role.MEMBER, "")), "free/fallback:free")
+        self.assertEqual(_helper_model(self._user(User.Role.MEMBER, "x/y:free")), "x/y:free")
+        self.assertEqual(_helper_model(self._user(User.Role.PRO, "paid/model")), "paid/model")
+        self.assertEqual(_helper_model(self._user(User.Role.ADMIN, "")), "openrouter/auto")

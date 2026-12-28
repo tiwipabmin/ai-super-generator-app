@@ -3752,6 +3752,11 @@ a.cite:hover {
 .modal-body {
   padding: 14px 20px 20px;
 }
+.plan-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .only-mobile-inline {
   display: none !important;
 }

@@ -127,6 +127,43 @@
   });
 
   // ---------- รวมคลิป ----------
+  // ถามผู้ใช้เมื่อแผนตัดต่อ AI ไม่ตรงกับคลิปปัจจุบัน → "keep" | "drop" | null (ยกเลิก)
+  function askPlan(info) {
+    const modal = $("#planConfirm");
+    if (!modal) return Promise.resolve(null);
+    const why = [];
+    if (info.reordered) why.push("ลำดับคลิปเปลี่ยนไป");
+    if (info.added) why.push(`มีคลิปใหม่ ${info.added} คลิป`);
+    if (info.missing) why.push(`คลิปในแผนหายไป ${info.missing} คลิป`);
+    let text = (why.length ? why.join(", ") : "คลิปเปลี่ยนไป") + "หลังจากสั่งใช้แผนตัดต่อ AI ครั้งล่าสุด";
+    text += info.can_keep
+      ? " — ใช้แผนเดิมจะได้วิดีโอแบบเดิม" + (info.added ? " (คลิปใหม่จะไม่อยู่ในวิดีโอ)" : "") + " ส่วนรวมตามลำดับที่เห็นจะยกเลิกแผนนี้"
+      : " — ใช้แผนเดิมไม่ได้แล้ว ถ้ารวมต่อ แผนนี้จะถูกยกเลิก";
+    $("#planConfirmText").textContent = text;
+    $("#planKeep").hidden = !info.can_keep;
+    modal.classList.add("open");
+    modal.setAttribute("aria-hidden", "false");
+    return new Promise((resolve) => {
+      const done = (v) => {
+        modal.classList.remove("open");
+        modal.setAttribute("aria-hidden", "true");
+        modal.removeEventListener("click", onClick);
+        document.removeEventListener("keydown", onKey);
+        resolve(v || null);
+      };
+      const onClick = (e) => {
+        const b = e.target.closest("[data-plan-choice]");
+        if (b) done(b.dataset.planChoice);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") done(null);
+      };
+      modal.addEventListener("click", onClick);
+      document.addEventListener("keydown", onKey);
+      (info.can_keep ? $("#planKeep") : $("[data-plan-choice=drop]", modal)).focus();
+    });
+  }
+
   mergeBtn.addEventListener("click", async () => {
     if (busy) return;
     if (!confirm(`รวม ${cards().length} คลิปตามลำดับที่เห็นเป็นวิดีโอเดียว?`))
@@ -138,7 +175,17 @@
       mergeBtn.disabled = false;
       return;
     }
-    const r = await post(VG.mergeUrl);
+    let r = await post(VG.mergeUrl);
+    if (!r.ok && r.needs_confirm) {
+      // แผนตัดต่อ AI ไม่ตรงกับคลิปแล้ว → ให้ผู้ใช้เลือกก่อน (ไม่ทิ้งแผนเงียบ ๆ)
+      const choice = await askPlan(r);
+      if (!choice) {
+        busy = false;
+        mergeBtn.disabled = false;
+        return;
+      }
+      r = await post(VG.mergeUrl, { edit_plan: choice });
+    }
     if (!r.ok) {
       busy = false;
       mergeBtn.disabled = false;

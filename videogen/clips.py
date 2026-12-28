@@ -215,15 +215,51 @@ def api_clip_delete(request, pk):
     return JsonResponse({"ok": True})
 
 
+def _plan_mismatch(project: VideoProject) -> dict | None:
+    """แผน Auto-edit ที่เก็บไว้ไม่ตรงกับคลิปปัจจุบัน (ลำดับเปลี่ยน/เพิ่ม/ลบคลิป) → ข้อมูลสำหรับถามผู้ใช้, ตรงกัน/ไม่มีแผน → None"""
+    cfg = project.config or {}
+    if not cfg.get("edit_plan"):
+        return None
+    done = list(project.scenes.filter(status=Scene.Status.COMPLETED).exclude(file="").values_list("pk", flat=True))
+    planned = list(cfg.get("edit_plan_scenes") or [])
+    if planned == done:
+        return None
+    missing = [i for i in planned if i not in done]
+    return {
+        "can_keep": bool(planned) and not missing,  # ใช้แผนเดิมได้เมื่อคลิปในแผนยังอยู่ครบ (คลิปใหม่จะไม่อยู่ในวิดีโอ)
+        "missing": len(missing),
+        "added": len([i for i in done if i not in planned]),
+        "reordered": not missing and [i for i in done if i in planned] != planned,
+    }
+
+
 @login_required
 @require_POST
 def api_merge(request, pk):
-    """รวมคลิปทั้งหมดตามลำดับปัจจุบัน (ฉากที่ AI สร้าง + คลิปที่อัปโหลด)"""
+    """รวมคลิปทั้งหมดตามลำดับปัจจุบัน (ฉากที่ AI สร้าง + คลิปที่อัปโหลด)
+
+    ถ้ามีแผน Auto-edit ที่ไม่ตรงกับคลิปแล้ว ต้องส่ง {"edit_plan": "keep"|"drop"} มาด้วย
+    ไม่งั้นตอบ 409 + needs_confirm ให้หน้าเว็บถามผู้ใช้ก่อน (ไม่ทิ้งแผนเงียบ ๆ)
+    """
     project, err = _project_or_error(request, pk)
     if err:
         return err
+    try:
+        choice = (json.loads(request.body or b"{}") or {}).get("edit_plan")
+    except (json.JSONDecodeError, AttributeError):
+        choice = None
     ready = project.scenes.filter(status=Scene.Status.COMPLETED).exclude(file="").count()
     if ready < 2:
         return _bad("ต้องมีคลิปที่พร้อมอย่างน้อย 2 คลิปจึงจะรวมได้")
+    mismatch = _plan_mismatch(project)
+    if mismatch:
+        if choice == "drop":
+            cfg = dict(project.config or {})
+            cfg.pop("edit_plan", None)
+            cfg.pop("edit_plan_scenes", None)
+            project.config = cfg
+        elif not (choice == "keep" and mismatch["can_keep"]):
+            return JsonResponse({"error": "แผนตัดต่อ AI ไม่ตรงกับคลิปปัจจุบันแล้ว — เลือกก่อนว่าจะใช้แผนเดิมหรือไม่",
+                                 "needs_confirm": True, **mismatch}, status=409)
     _start_merge(project)
     return JsonResponse({"ok": True})
