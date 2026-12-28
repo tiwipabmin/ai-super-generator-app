@@ -1,0 +1,318 @@
+/* AI Super Generator App — Video Generator: ตัดต่อด้วย AI (ขอแผน → แก้แผน → สั่งตัดต่อ → ประวัติแผน) */
+(function () {
+  if (!window.VG || VG.page !== "project") return;
+  const dataEl = document.getElementById("vpAutoedit");
+  const card = document.getElementById("aeCard");
+  if (!dataEl || !card) return;
+  const AE = JSON.parse(dataEl.textContent);
+  const $ = (s, r = document) => r.querySelector(s);
+  const clipIds = AE.clips.map((c) => c.scene_id);
+  let sourceId = null; // แผนในประวัติที่กำลังแก้อยู่ (ส่งไปเป็น plan_id)
+  let busy = false;
+
+  // ---------- helpers ----------
+  function toast(msg, kind = "success") {
+    let box = document.getElementById("toasts");
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "toasts";
+      box.className = "toasts";
+      document.body.appendChild(box);
+    }
+    const t = document.createElement("div");
+    t.className = `toast toast-${kind}`;
+    t.textContent = msg;
+    box.appendChild(t);
+    setTimeout(() => t.classList.add("hide"), 3500);
+    setTimeout(() => t.remove(), 4200);
+  }
+  async function post(url, data) {
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": VG.csrf },
+        body: JSON.stringify(data || {}),
+        credentials: "same-origin",
+      });
+      const d = await r.json().catch(() => ({}));
+      return { ok: r.ok && d.ok !== false, ...d };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  }
+  function el(tag, attrs = {}, children = []) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "text") n.textContent = v;
+      else if (k === "class") n.className = v;
+      else if (v !== undefined && v !== null && v !== false) n.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of children) n.append(c);
+    return n;
+  }
+  const num = (v, d = 0) => {
+    const f = parseFloat(v);
+    return Number.isFinite(f) ? f : d;
+  };
+  const fmt = (v) => String(Math.round(num(v) * 100) / 100);
+  function showError(msg, problems) {
+    const box = $("#aeError");
+    box.textContent = "";
+    if (!msg) return (box.hidden = true);
+    box.append("⚠ " + msg);
+    if (problems && problems.length) {
+      const ul = el("ul");
+      problems.slice(0, 12).forEach((p) => ul.append(el("li", { text: p })));
+      box.append(ul);
+    }
+    box.hidden = false;
+  }
+
+  // ---------- ตัวแก้แผน ----------
+  const segBox = $("#aeSegments"),
+    subBox = $("#aeSubs");
+
+  function clipSelect(value) {
+    const s = el("select", { class: "input sm", "data-f": "clip", "aria-label": "คลิป" });
+    AE.clips.forEach((c, i) => {
+      const o = el("option", { value: i, text: `${c.label} (${fmt(c.duration)}s)` });
+      if (i === value) o.selected = true;
+      s.append(o);
+    });
+    return s;
+  }
+  function transSelect(value) {
+    const s = el("select", { class: "input sm", "data-f": "ttype", "aria-label": "ทรานซิชัน" });
+    AE.transitions.forEach((t) => {
+      const o = el("option", { value: t, text: t === "cut" ? "cut (ตัดตรง)" : t });
+      if (t === value) o.selected = true;
+      s.append(o);
+    });
+    return s;
+  }
+  function numInput(field, value, label, attrs = {}) {
+    return el("input", {
+      class: "input sm ae-num",
+      type: "number",
+      step: "0.1",
+      min: "0",
+      "data-f": field,
+      value: fmt(value),
+      "aria-label": label,
+      title: label,
+      ...attrs,
+    });
+  }
+  function rowButtons(withMove) {
+    const box = el("span", { class: "ae-row-btns" });
+    if (withMove) {
+      box.append(el("button", { type: "button", class: "icon-btn sm", "data-act": "up", title: "เลื่อนขึ้น", text: "↑" }));
+      box.append(el("button", { type: "button", class: "icon-btn sm", "data-act": "down", title: "เลื่อนลง", text: "↓" }));
+    }
+    box.append(el("button", { type: "button", class: "icon-btn sm danger", "data-act": "del", title: "ลบ", text: "✕" }));
+    return box;
+  }
+  function segRow(seg) {
+    const t = seg.transition || { type: "cut", duration: 0 };
+    const clip = Number.isInteger(seg.clip) ? seg.clip : 0;
+    return el("div", { class: "ae-row ae-seg" }, [
+      el("b", { class: "ae-idx" }),
+      clipSelect(clip),
+      el("label", { class: "small" }, ["ตั้งแต่ ", numInput("start", seg.start ?? 0, "เริ่ม (วินาที)")]),
+      el("label", { class: "small" }, ["ถึง ", numInput("end", seg.end ?? AE.clips[clip]?.duration ?? 1, "จบ (วินาที)")]),
+      el("label", { class: "small ae-trans" }, ["เข้าด้วย ", transSelect(t.type), numInput("tdur", t.duration || 0, "ความยาวทรานซิชัน (วินาที)", { max: "3" })]),
+      rowButtons(true),
+    ]);
+  }
+  function subRow(it) {
+    return el("div", { class: "ae-row ae-sub" }, [
+      el("label", { class: "small" }, ["ตั้งแต่ ", numInput("start", it.start ?? 0, "เริ่ม (วินาที)")]),
+      el("label", { class: "small" }, ["ถึง ", numInput("end", it.end ?? 2, "จบ (วินาที)")]),
+      el("input", { class: "input sm ae-text", "data-f": "text", value: it.text || "", maxlength: "200", placeholder: "ข้อความซับ", "aria-label": "ข้อความซับ" }),
+      rowButtons(false),
+    ]);
+  }
+  function refresh() {
+    [...segBox.children].forEach((r, i) => {
+      $(".ae-idx", r).textContent = i + 1;
+      $(".ae-trans", r).hidden = i === 0; // ช่วงแรกเป็น cut เสมอ
+    });
+    const p = collect();
+    const total =
+      p.segments.reduce((a, s) => a + Math.max(0, s.end - s.start), 0) -
+      p.segments.slice(1).reduce((a, s) => a + (s.transition.type === "cut" ? 0 : s.transition.duration), 0);
+    $("#aeTotal").textContent = `${p.segments.length} ช่วง · ยาวประมาณ ${fmt(total)} วินาที`;
+  }
+  function collect() {
+    const segments = [...segBox.children].map((r, i) => {
+      const type = i === 0 ? "cut" : $("[data-f=ttype]", r).value;
+      return {
+        clip: parseInt($("[data-f=clip]", r).value, 10),
+        start: num($("[data-f=start]", r).value),
+        end: num($("[data-f=end]", r).value),
+        transition: { type, duration: type === "cut" ? 0 : num($("[data-f=tdur]", r).value) },
+      };
+    });
+    const items = [...subBox.children]
+      .map((r) => ({ start: num($("[data-f=start]", r).value), end: num($("[data-f=end]", r).value), text: $("[data-f=text]", r).value.trim() }))
+      .filter((it) => it.text);
+    return {
+      version: 1,
+      segments,
+      subtitles: { burn: $("#aeBurn").checked, position: $("#aeSubPos").value, font_size: Math.round(num($("#aeFont").value, 28)), items },
+      music: { enabled: $("#aeMusic").checked, volume: num($("#aeVol").value, 0.25), fade_in: num($("#aeFadeIn").value, 1), fade_out: num($("#aeFadeOut").value, 2) },
+      notes: $("#aeNotes").dataset.notes || "",
+    };
+  }
+  function openEditor(plan, id, title) {
+    sourceId = id;
+    showError("");
+    segBox.textContent = "";
+    subBox.textContent = "";
+    (plan.segments || []).forEach((s) => segBox.append(segRow(s)));
+    const subs = plan.subtitles || {};
+    (subs.items || []).forEach((it) => subBox.append(subRow(it)));
+    $("#aeBurn").checked = subs.burn !== false;
+    $("#aeSubPos").value = subs.position === "top" ? "top" : "bottom";
+    $("#aeFont").value = subs.font_size || 28;
+    const music = plan.music || {};
+    $("#aeMusic").checked = music.enabled !== false;
+    $("#aeVol").value = music.volume ?? 0.25;
+    $("#aeFadeIn").value = music.fade_in ?? 1;
+    $("#aeFadeOut").value = music.fade_out ?? 2;
+    const notes = $("#aeNotes");
+    notes.dataset.notes = plan.notes || "";
+    notes.textContent = plan.notes ? "💡 " + plan.notes : "";
+    notes.hidden = !plan.notes;
+    $("#aeEditorTitle").textContent = title;
+    $("#aeEditor").hidden = false;
+    refresh();
+    $("#aeEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  segBox.addEventListener("input", refresh);
+  segBox.addEventListener("change", refresh);
+  for (const box of [segBox, subBox]) {
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-act]");
+      if (!b) return;
+      const row = b.closest(".ae-row");
+      if (b.dataset.act === "del") {
+        if (box === segBox && segBox.children.length === 1) return toast("แผนต้องมีอย่างน้อย 1 ช่วง", "error");
+        row.remove();
+      } else if (b.dataset.act === "up" && row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling);
+      else if (b.dataset.act === "down" && row.nextElementSibling) row.parentNode.insertBefore(row.nextElementSibling, row);
+      refresh();
+    });
+  }
+  const addSeg = $("#aeAddSeg");
+  if (addSeg)
+    addSeg.addEventListener("click", () => {
+      segBox.append(segRow({ clip: 0, start: 0, end: AE.clips[0]?.duration || 1, transition: { type: "cut", duration: 0 } }));
+      refresh();
+    });
+  const addSub = $("#aeAddSub");
+  if (addSub)
+    addSub.addEventListener("click", () => {
+      const last = [...subBox.children].pop();
+      const st = last ? num($("[data-f=end]", last).value) : 0;
+      subBox.append(subRow({ start: st, end: st + 2, text: "" }));
+      $("[data-f=text]", subBox.lastElementChild).focus();
+    });
+  $("#aeClose").addEventListener("click", () => {
+    $("#aeEditor").hidden = true;
+    showError("");
+  });
+
+  // ---------- ขอแผนจาก AI ----------
+  const planBtn = $("#aePlanBtn");
+  if (planBtn)
+    planBtn.addEventListener("click", async () => {
+      if (busy) return;
+      busy = true;
+      planBtn.disabled = true;
+      showError("");
+      $("#aeLoading").hidden = false;
+      const target = $("#aeTarget").value.trim();
+      const r = await post(VG.editPlanUrl, { brief: $("#aeBrief").value.trim(), target_duration: target || null });
+      $("#aeLoading").hidden = true;
+      busy = false;
+      planBtn.disabled = false;
+      if (!r.ok) return showError(r.error || "AI วางแผนไม่สำเร็จ", r.problems);
+      (r.clips || []).forEach((c, i) => {
+        // ความยาวจริงจาก ffmpeg (ละเอียดกว่าค่าที่ปัดไว้ในหน้า)
+        if (AE.clips[i] && AE.clips[i].scene_id === c.scene_id) AE.clips[i].duration = c.duration;
+      });
+      openEditor(r.plan, r.plan_id, "แผนจาก AI (ยังไม่ได้ใช้)");
+      addHistory({ id: r.plan_id, status: "draft", status_label: "ร่างจาก AI", brief: $("#aeBrief").value.trim(), created_at: "เมื่อสักครู่", scene_ids: clipIds, plan: r.plan, edited: false });
+    });
+
+  // ---------- สั่งใช้ / ยกเลิกแผน ----------
+  $("#aeApply").addEventListener("click", async () => {
+    if (busy) return;
+    if (!confirm("สั่งตัดต่อวิดีโอรวมใหม่ตามแผนนี้? วิดีโอรวมเดิมจะถูกแทนที่")) return;
+    busy = true;
+    const btn = $("#aeApply");
+    btn.disabled = true;
+    showError("");
+    const r = await post(VG.editPlanApplyUrl, { plan: collect(), plan_id: sourceId });
+    if (!r.ok) {
+      busy = false;
+      btn.disabled = false;
+      return showError(r.error || "สั่งตัดต่อไม่สำเร็จ", r.problems);
+    }
+    if (window.__vgCheckBadge) window.__vgCheckBadge();
+    location.reload();
+  });
+  const clearBtn = $("#aeClear");
+  if (clearBtn)
+    clearBtn.addEventListener("click", async () => {
+      if (busy || !confirm("เลิกใช้แผนตัดต่อ AI แล้วรวมคลิปแบบต่อกันตามลำดับ?")) return;
+      busy = true;
+      clearBtn.disabled = true;
+      const r = await post(VG.editPlanApplyUrl, { clear: true });
+      if (!r.ok) {
+        busy = false;
+        clearBtn.disabled = false;
+        return toast(r.error || "ยกเลิกแผนไม่สำเร็จ", "error");
+      }
+      location.reload();
+    });
+
+  // ---------- ประวัติแผน ----------
+  const histList = $("#aeHistList");
+  const sameClips = (ids) => ids.length === clipIds.length && ids.every((v, i) => v === clipIds[i]);
+  function historyItem(p) {
+    const usable = AE.allowed && !VG.active && p.plan && sameClips(p.scene_ids || []);
+    const btn = el("button", {
+      type: "button",
+      class: "btn btn-ghost sm",
+      text: "เปิดแผนนี้",
+      disabled: !usable,
+      title: usable ? "เปิดในตัวแก้แผนเพื่อดู แก้ หรือใช้ซ้ำ" : !AE.allowed ? "เฉพาะบัญชี Pro / Admin" : "คลิปเปลี่ยนไปหลังจากวางแผนนี้",
+    });
+    btn.addEventListener("click", () => openEditor(p.plan, p.id, `แผน #${p.id} · ${p.status_label}`));
+    const tags = [el("span", { class: `status-pill sm ae-st-${p.status}`, text: p.status_label })];
+    if (p.edited && p.status !== "draft") tags.push(el("span", { class: "pill sm", text: p.by_ai === false ? "เขียนเอง" : "แก้จากร่าง AI" }));
+    return el("div", { class: "ae-hist-item" }, [
+      el("div", { class: "ae-hist-top" }, [el("b", { text: `#${p.id}` }), ...tags, el("span", { class: "muted small", text: p.created_at })]),
+      el("p", { class: "small" + (p.brief ? "" : " muted"), text: p.brief || "(ไม่ได้ระบุโจทย์)" }),
+      btn,
+    ]);
+  }
+  function addHistory(p) {
+    AE.plans.unshift(p);
+    histList.prepend(historyItem(p));
+    $("#aeHistCount").textContent = AE.plans.length;
+    $("#aeHistory").hidden = false;
+  }
+  AE.plans.forEach((p) => histList.append(historyItem(p)));
+
+  // เปิดแผนที่ใช้อยู่ให้แก้ต่อได้ทันที (ถ้าคลิปยังตรงกับแผน)
+  const current = AE.plans.find((p) => p.id === AE.applied_id);
+  if (current && AE.allowed && !VG.active && sameClips(current.scene_ids || [])) {
+    const open = el("button", { type: "button", class: "btn btn-ghost sm", text: "แก้แผนนี้" });
+    open.addEventListener("click", () => openEditor(current.plan, current.id, `แผน #${current.id} · ใช้อยู่`));
+    $("#aeCurrent").insertBefore(open, $("#aeClear"));
+  }
+})();

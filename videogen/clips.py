@@ -19,7 +19,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from . import media
-from .models import UPLOAD_MODEL, Scene, VideoProject
+from .models import UPLOAD_MODEL, EditPlan, Scene, VideoProject, close_applied_plans
 
 log = logging.getLogger(__name__)
 
@@ -257,7 +257,9 @@ def api_merge(request, pk):
             cfg = dict(project.config or {})
             cfg.pop("edit_plan", None)
             cfg.pop("edit_plan_scenes", None)
+            cfg.pop("edit_plan_id", None)
             project.config = cfg
+            close_applied_plans(project, EditPlan.Status.CLEARED)
         elif not (choice == "keep" and mismatch["can_keep"]):
             return JsonResponse({"error": "แผนตัดต่อ AI ไม่ตรงกับคลิปปัจจุบันแล้ว — เลือกก่อนว่าจะใช้แผนเดิมหรือไม่",
                                  "needs_confirm": True, **mismatch}, status=409)

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Scene, VideoProject
+from .models import EditPlan, Scene, VideoProject
 
 
 class SceneInline(admin.TabularInline):
@@ -16,3 +16,11 @@ class VideoProjectAdmin(admin.ModelAdmin):
     list_filter = ("mode", "status", "model")
     search_fields = ("title", "idea", "user__username")
     inlines = [SceneInline]
+
+
+@admin.register(EditPlan)
+class EditPlanAdmin(admin.ModelAdmin):
+    list_display = ("project", "status", "edited", "model", "created_at", "applied_at")
+    list_filter = ("status", "edited")
+    search_fields = ("project__title", "brief", "project__user__username")
+    raw_id_fields = ("project",)

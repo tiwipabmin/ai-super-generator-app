@@ -97,6 +97,8 @@
     </aside>
   </div>
 
+  {% include "videogen/_autoedit.html" %}
+
   <div class="vp-section-row">
     <h2 class="vp-section">{% if project.is_upload_only %}คลิป{% else %}ฉาก{% endif %} <span class="muted small" id="vpSceneSummary"></span></h2>
     <span class="muted small">{% if project.is_active %}แก้ไขฉากได้หลังงานเสร็จ{% elif project.is_upload_only %}จัดลำดับด้วยปุ่ม ↑ ↓ แล้วกด “รวมคลิปทั้งหมด”{% else %}กด “แก้ไขฉากนี้” เพื่อปรับ prompt แล้วสร้างใหม่เฉพาะฉาก — เวอร์ชันเก่าเก็บไว้ในประวัติ{% endif %}</span>
@@ -192,6 +194,7 @@
 
 {% block scripts %}
 {{ captions|json_script:"vpCaptionData" }}
+{{ autoedit|json_script:"vpAutoedit" }}
 <script>
   window.VG = {
     page: "project",
@@ -213,8 +216,11 @@
     mergeUrl: "{% url 'videogen:api_merge' project.pk %}",
     clipDeleteBase: "{% url 'videogen:index' %}api/clips/",
     maxFiles: {{ upload_max_files }},
+    editPlanUrl: "{% url 'videogen:api_edit_plan' project.pk %}",
+    editPlanApplyUrl: "{% url 'videogen:api_edit_plan_apply' project.pk %}",
   };
 </script>
 <script src="{% static 'js/videos.js' %}"></script>
 <script src="{% static 'js/clips.js' %}"></script>
+<script src="{% static 'js/autoedit.js' %}"></script>
 {% endblock %}

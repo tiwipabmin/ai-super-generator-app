@@ -16,7 +16,7 @@ from django.urls import reverse
 from accounts.models import User
 
 from . import editplan, media, worker
-from .models import Scene, VideoProject
+from .models import EditPlan, Scene, VideoProject
 
 
 def _plan(*segments, subs=None, music=None):
@@ -443,3 +443,119 @@ class HelperModelTests(TestCase):
         self.assertEqual(_helper_model(self._user(User.Role.MEMBER, "x/y:free")), "x/y:free")
         self.assertEqual(_helper_model(self._user(User.Role.PRO, "paid/model")), "paid/model")
         self.assertEqual(_helper_model(self._user(User.Role.ADMIN, "")), "openrouter/auto")
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class EditPlanHistoryTests(TestCase):
+    """ตาราง EditPlan — เก็บร่างของ AI, แผนที่สั่งใช้ และสถานะ (ข้อมูลสำหรับเรียนรู้สไตล์ภายหลัง)"""
+
+    setUp = AutoEditApiTests.setUp
+    _post = AutoEditApiTests._post
+    PLAN = {"segments": [{"clip": 1, "start": 0, "end": 3}, {"clip": 0}]}
+
+    def _done(self):
+        """จำลองว่า worker รวมคลิปเสร็จแล้ว (ไม่เขียนทับ config)"""
+        VideoProject.objects.filter(pk=self.project.pk).update(status=VideoProject.Status.COMPLETED)
+
+    def _draft(self, brief="สั้น ๆ"):
+        with mock.patch("videogen.editplan.client._chat_json", return_value=self.PLAN):
+            r = self._post("videogen:api_edit_plan", {"brief": brief, "target_duration": 6})
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()
+
+    def test_plan_request_saves_draft(self):
+        data = self._draft()
+        d = EditPlan.objects.get(pk=data["plan_id"])
+        self.assertEqual(d.status, EditPlan.Status.DRAFT)
+        self.assertEqual(d.brief, "สั้น ๆ")
+        self.assertEqual(d.target_duration, 6)
+        self.assertEqual(d.scene_ids, [s.pk for s in self.scenes])
+        self.assertEqual(d.ai_plan, data["plan"])
+        self.assertIsNone(d.final_plan)
+
+    def test_apply_unchanged_draft(self):
+        data = self._draft()
+        r = self._post("videogen:api_edit_plan_apply", {"plan": data["plan"], "plan_id": data["plan_id"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        d = EditPlan.objects.get(pk=data["plan_id"])
+        self.assertEqual(d.status, EditPlan.Status.APPLIED)
+        self.assertFalse(d.edited)
+        self.assertEqual(d.final_plan, data["plan"])
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.config["edit_plan_id"], d.pk)
+
+    def test_apply_edited_draft_then_replace_then_clear(self):
+        first = self._draft()
+        edited = json.loads(json.dumps(first["plan"]))
+        edited["segments"][0]["end"] = 2
+        self._post("videogen:api_edit_plan_apply", {"plan": edited, "plan_id": first["plan_id"]})
+        a = EditPlan.objects.get(pk=first["plan_id"])
+        self.assertTrue(a.edited)
+        self._done()
+        self.assertEqual(a.final_plan["segments"][0]["end"], 2.0)
+        self.assertEqual(a.ai_plan["segments"][0]["end"], 3.0)  # ร่างของ AI ยังอยู่ให้เทียบ
+
+        second = self._draft("ใหม่")
+        self._done()
+        self._post("videogen:api_edit_plan_apply", {"plan": second["plan"], "plan_id": second["plan_id"]})
+        a.refresh_from_db()
+        self.assertEqual(a.status, EditPlan.Status.REPLACED)
+        self.assertIsNotNone(a.closed_at)
+
+        self._done()
+        self._post("videogen:api_edit_plan_apply", {"clear": True})
+        self.assertEqual(EditPlan.objects.get(pk=second["plan_id"]).status, EditPlan.Status.CLEARED)
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan_id", self.project.config)
+
+    def test_reusing_old_plan_creates_new_row(self):
+        first = self._draft()
+        self._post("videogen:api_edit_plan_apply", {"plan": first["plan"], "plan_id": first["plan_id"]})
+        self._done()
+        self._post("videogen:api_edit_plan_apply", {"plan": first["plan"], "plan_id": first["plan_id"]})
+        rows = list(self.project.edit_plans.order_by("id"))
+        self.assertEqual([r.status for r in rows], [EditPlan.Status.REPLACED, EditPlan.Status.APPLIED])
+        self.assertEqual(rows[1].ai_plan, rows[0].ai_plan)
+        self.assertEqual(rows[1].brief, "สั้น ๆ")
+
+    def test_handwritten_plan_is_recorded(self):
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}})
+        self.assertEqual(r.status_code, 200, r.content)
+        row = self.project.edit_plans.get()
+        self.assertIsNone(row.ai_plan)
+        self.assertTrue(row.edited)
+
+    def test_plan_for_other_clips_is_rejected(self):
+        data = self._draft()
+        self.scenes[1].delete()
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}, "plan_id": data["plan_id"]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("คลิปเปลี่ยนไป", r.json()["error"])
+
+    def test_other_users_plan_id_is_404(self):
+        other = User.objects.create_user("o", password="pw")
+        op = VideoProject.objects.create(user=other, mode=VideoProject.Mode.SERIES, model="m")
+        foreign = EditPlan.objects.create(project=op, scene_ids=[s.pk for s in self.scenes], ai_plan=self.PLAN)
+        r = self._post("videogen:api_edit_plan_apply", {"plan": self.PLAN, "plan_id": foreign.pk})
+        self.assertEqual(r.status_code, 404)
+
+    def test_merge_drop_clears_applied_plan(self):
+        data = self._draft()
+        self._post("videogen:api_edit_plan_apply", {"plan": data["plan"], "plan_id": data["plan_id"]})
+        self._done()
+        a, b = [s.pk for s in self.scenes]
+        self._post("videogen:api_clips_order", {"order": [b, a]})
+        self.assertEqual(self._post("videogen:api_merge", {"edit_plan": "drop"}).status_code, 200)
+        self.assertEqual(EditPlan.objects.get(pk=data["plan_id"]).status, EditPlan.Status.CLEARED)
+
+    def test_project_page_shows_autoedit(self):
+        self._draft()
+        r = self.client.get(reverse("videogen:project", args=[self.project.pk]))
+        self.assertContains(r, 'id="aeCard"')
+        self.assertContains(r, 'id="vpAutoedit"')
+        self.assertContains(r, "aePlanBtn")
+        self.user.role = User.Role.MEMBER
+        self.user.save()
+        r = self.client.get(reverse("videogen:project", args=[self.project.pk]))
+        self.assertContains(r, "เฉพาะบัญชี Pro / Admin")
+        self.assertNotContains(r, 'id="aePlanBtn"')

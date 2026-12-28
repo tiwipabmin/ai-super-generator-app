@@ -4539,3 +4539,143 @@ td.right .status + .inline {
   justify-content: space-between;
   gap: 12px;
 }
+
+/* ==========================================================================
+   Video Generator — ตัดต่อด้วย AI (autoedit.js)
+   ========================================================================== */
+.ae-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ae-intro {
+  margin: 0;
+}
+.ae-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ae-ask-row,
+.ae-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.ae-ask-row .input.sm {
+  width: 110px;
+}
+.ae-ask-row .btn-ai {
+  margin-left: auto;
+}
+.ae-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ae-error ul,
+#aeError ul {
+  margin: 6px 0 0;
+  padding-left: 20px;
+}
+.ae-editor {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ae-editor h4 {
+  margin: 10px 0 0;
+  font-size: 14px;
+}
+.ae-editor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+.ae-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ae-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.ae-row label,
+.ae-inline label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ae-idx {
+  min-width: 18px;
+  color: var(--text-2);
+}
+.ae-row select.input.sm {
+  width: auto;
+}
+.input.sm.ae-num {
+  width: 76px;
+}
+.input.sm.ae-text {
+  flex: 1 1 240px;
+}
+.ae-row-btns {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.ae-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.ae-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ae-current > span {
+  margin-right: auto;
+}
+.ae-history summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.ae-hist-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ae-hist-item p {
+  margin: 0;
+}
+.ae-hist-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ae-st-applied.status-pill {
+  color: var(--ok);
+  background: rgba(52, 211, 153, 0.12);
+}
+.ae-st-draft.status-pill {
+  color: var(--accent);
+  background: var(--accent-soft);
+}

@@ -170,6 +170,57 @@ class PostCaption(models.Model):
         }
 
 
+class EditPlan(models.Model):
+    """ประวัติแผนตัดต่อ AI (Auto-edit) ของแต่ละงาน — แผนที่ AI ร่าง และแผนที่ผู้ใช้แก้แล้วสั่งใช้จริง
+    ส่วนต่างระหว่าง ai_plan กับ final_plan คือข้อมูลสำหรับเรียนรู้สไตล์การตัดต่อของผู้ใช้ภายหลัง
+    (worker ยังอ่านแผนที่ใช้อยู่จาก project.config["edit_plan"] เหมือนเดิม)"""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "ร่างจาก AI"
+        APPLIED = "applied", "ใช้อยู่"
+        REPLACED = "replaced", "ถูกแทนที่"
+        CLEARED = "cleared", "ยกเลิกแล้ว"
+
+    project = models.ForeignKey(VideoProject, on_delete=models.CASCADE, related_name="edit_plans")
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    brief = models.TextField(blank=True, default="")  # โจทย์ที่ผู้ใช้บอก AI
+    target_duration = models.FloatField(null=True, blank=True)
+    model = models.CharField(max_length=200, blank=True, default="")  # โมเดลที่วางแผน
+    scene_ids = models.JSONField(default=list, blank=True)  # id ฉากตามลำดับ clip index ในแผน
+    ai_plan = models.JSONField(null=True, blank=True)  # แผนที่ AI ร่าง (ผ่านการตรวจแล้ว), null = ผู้ใช้เขียนเองผ่าน API
+    final_plan = models.JSONField(null=True, blank=True)  # แผนที่สั่งใช้จริง
+    edited = models.BooleanField(default=False)  # ผู้ใช้แก้แผนก่อนสั่งใช้
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)  # เวลาที่ถูกแทนที่/ยกเลิก
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.project_id} plan #{self.pk} ({self.status})"
+
+    @property
+    def plan(self) -> dict | None:
+        """แผนที่ควรแสดง/แก้ต่อ: ฉบับที่สั่งใช้ ถ้าไม่มีใช้ร่างของ AI"""
+        return self.final_plan or self.ai_plan
+
+    def as_dict(self) -> dict:
+        from django.utils import timezone
+        return {
+            "id": self.pk, "status": self.status, "status_label": self.get_status_display(), "brief": self.brief,
+            "target_duration": self.target_duration, "model": self.model, "scene_ids": list(self.scene_ids or []),
+            "plan": self.plan, "edited": self.edited, "by_ai": self.ai_plan is not None,
+            "created_at": timezone.localtime(self.created_at).strftime("%d/%m/%Y %H:%M"),
+        }
+
+
+def close_applied_plans(project: VideoProject, status: str) -> None:
+    """ปิดแผนที่ใช้อยู่ของงาน (ถูกแทนที่ด้วยแผนใหม่ หรือยกเลิกกลับไปต่อคลิปแบบเดิม)"""
+    from django.utils import timezone
+    project.edit_plans.filter(status=EditPlan.Status.APPLIED).update(status=status, closed_at=timezone.now())
+
+
 @receiver(post_delete, sender=SceneVersion)
 @receiver(post_delete, sender=Scene)
 def _delete_scene_file(sender, instance, **kwargs):
