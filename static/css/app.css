@@ -4664,6 +4664,12 @@ td.right .status + .inline {
 }
 .ae-hist-item p {
   margin: 0;
+  /* โจทย์ยาวได้ไม่จำกัด: คงการขึ้นบรรทัด และเลื่อนดูในกรอบแทนการดันหน้าให้ยาว */
+  max-width: 100%;
+  max-height: 8em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .ae-hist-top {
   display: flex;

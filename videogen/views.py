@@ -405,7 +405,8 @@ def api_edit_plan(request, pk):
     except (TypeError, ValueError):
         return _bad("target_duration ต้องเป็นตัวเลข")
     cfg = p.config or {}
-    brief, model = str(req.get("brief") or "")[:2000], _helper_model(request.user)
+    # ไม่จำกัดความยาวโจทย์: เพดานจริงคือ context ของโมเดลและ DATA_UPLOAD_MAX_MEMORY_SIZE
+    brief, model = str(req.get("brief") or ""), _helper_model(request.user)
     try:
         plan = editplan.plan_edit(
             api_key, model, clips, brief, target_duration=target,
