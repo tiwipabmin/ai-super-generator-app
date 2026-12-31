@@ -241,7 +241,7 @@ def _validate_texts(texts_in, total: float, errors: list[str]) -> dict:
             errors.append(f"{where} must stay on screen for at least {MIN_TEXT_TIME}s before the video ends ({total:.2f}s)")
             continue
         picked = {}
-        for key, allowed, default in (("style", TEXT_STYLES, "tag"), ("position", TEXT_POSITIONS, "center"),
+        for key, allowed, default in (("style", TEXT_STYLES, "tag"), ("position", TEXT_POSITIONS, "bottom-left"),
                                       ("animation", TEXT_ANIMATIONS, "fade")):
             value = it.get(key) or default
             if not isinstance(value, str) or value not in allowed:
@@ -445,6 +445,10 @@ SYSTEM_PROMPT = (
     "Thai has no spaces between words, so put \\n at a word boundary where a line should break.\n"
     "- style: hook = big headline, point = selling point on a coloured box, tag = product name or small caption. "
     "accent is the box colour: match the product or brand if known.\n"
+    "- text position: center and center-left sit in the middle of the frame and cover the speaker's face or the product, so "
+    "use them only when the brief asks for the middle or the shot has nothing important there. Put the hook at top, and "
+    "selling points, tags and captions at bottom-left or bottom (they stack above the subtitles). A caption that stays for "
+    "the whole video, such as an ad or AI disclosure, goes at bottom-left.\n"
     "- NEVER invent product claims, prices, ingredients or results. When selling points are listed, every text with style "
     "point must shorten exactly one of them without changing its meaning, and set `point` to its number. When none are "
     "listed, only use claims written in the brief. Text that the brief dictates must be kept word for word.\n"

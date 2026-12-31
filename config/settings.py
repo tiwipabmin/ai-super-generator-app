@@ -189,8 +189,8 @@ STT_ACCURATE_MODEL = os.environ.get("STT_ACCURATE_MODEL", "elevenlabs/scribe-v3"
 STT_ECONOMY_MODEL = os.environ.get("STT_ECONOMY_MODEL", "openai/whisper-large-v3")
 STT_MAX_CLIP_SECONDS = 30 * 60    # ความยาวสูงสุดต่อคลิปที่ถอดเสียงได้
 FFMPEG_BINARY = os.environ.get("FFMPEG_BINARY", "")  # เว้นว่าง = ใช้ ffmpeg จาก imageio-ffmpeg หรือ PATH
-# ฟอนต์ซับไตเติล (Auto-edit) — ต้องมีตัวอักษรไทย; Windows มี Tahoma, Linux ลอง "Noto Sans Thai"
-VIDEO_SUBTITLE_FONT = os.environ.get("VIDEO_SUBTITLE_FONT", "Tahoma" if os.name == "nt" else "")
+# ฟอนต์ซับไตเติล (Auto-edit) — เว้นว่าง = Kanit ที่มากับแอป; ถ้าตั้งเอง ต้องเป็นฟอนต์ที่ติดตั้งในเครื่องและมีตัวอักษรไทย
+VIDEO_SUBTITLE_FONT = os.environ.get("VIDEO_SUBTITLE_FONT", "")
 
 # ---------------------------------------------------------------------------
 # Data Analyst / RAG

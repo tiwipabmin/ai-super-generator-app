@@ -181,7 +181,7 @@
       el("label", { class: "small" }, ["ตั้งแต่ ", numInput("start", it.start ?? 0, "เริ่ม (วินาที)")]),
       el("label", { class: "small" }, ["ถึง ", numInput("end", it.end ?? 3, "จบ (วินาที)")]),
       optSelect("style", AE.text_styles, it.style || "point", "รูปแบบ"),
-      optSelect("position", AE.text_positions, it.position || "center-left", "ตำแหน่ง"),
+      optSelect("position", AE.text_positions, it.position || "bottom-left", "ตำแหน่ง"),
       optSelect("animation", AE.text_animations, it.animation || "slide-left", "แอนิเมชัน"),
       soundPicker(it.sfx, true),
       input,

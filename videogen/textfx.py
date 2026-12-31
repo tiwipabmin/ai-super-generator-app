@@ -138,8 +138,13 @@ def build_ass(texts: dict, width: int, height: int) -> str:
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", *events, ""])
 
 
+def copy_font(folder: str) -> None:
+    """วางฟอนต์ไว้ในโฟลเดอร์ที่ ffmpeg รัน (อ้างด้วย fontsdir=. เลี่ยงการ escape path ของ Windows) — ใช้ทั้งซับและข้อความบนจอ"""
+    shutil.copy(FONT_FILE, folder)
+
+
 def write_ass(texts: dict, width: int, height: int, folder: str) -> None:
-    """เขียนไฟล์ ASS และวางฟอนต์ไว้ในโฟลเดอร์ที่ ffmpeg รัน (อ้างด้วยชื่อเปล่า เลี่ยงการ escape path ของ Windows)"""
+    """เขียนไฟล์ ASS และวางฟอนต์ไว้ในโฟลเดอร์ที่ ffmpeg รัน"""
     with open(os.path.join(folder, ASS_NAME), "w", encoding="utf-8") as fh:
         fh.write(build_ass(texts, width, height))
-    shutil.copy(FONT_FILE, folder)
+    copy_font(folder)
