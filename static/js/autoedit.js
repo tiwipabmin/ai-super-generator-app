@@ -71,7 +71,8 @@
   // ---------- ตัวแก้แผน ----------
   const segBox = $("#aeSegments"),
     subBox = $("#aeSubs"),
-    textBox = $("#aeTexts");
+    textBox = $("#aeTexts"),
+    sfxBox = $("#aeSfx");
 
   function clipSelect(value) {
     const s = el("select", { class: "input sm", "data-f": "clip", "aria-label": "คลิป" });
@@ -142,6 +143,37 @@
     }
     return s;
   }
+  // เลือกเสียง + ปุ่มฟังตัวอย่าง (allowNone = ข้อความที่ไม่ต้องมีเสียง)
+  let player = null;
+  function fillSounds(s, value, allowNone) {
+    s.textContent = "";
+    if (allowNone) s.append(el("option", { value: "", text: "ไม่มีเสียง" }));
+    AE.sounds.forEach((x) => s.append(el("option", { value: x.ref, text: x.label })));
+    if (value && !AE.sounds.some((x) => x.ref === value)) s.append(el("option", { value, text: "(เสียงถูกลบแล้ว)" }));
+    s.value = value || (allowNone ? "" : AE.sounds[0].ref);
+  }
+  function soundPicker(value, allowNone) {
+    const s = el("select", { class: "input sm", "data-f": "sound", "aria-label": "เสียงเอฟเฟกต์", title: "เสียงเอฟเฟกต์" });
+    if (allowNone) s.dataset.none = "1";
+    fillSounds(s, value, allowNone);
+    const play = el("button", { type: "button", class: "icon-btn sm", title: "ฟังตัวอย่าง", "aria-label": "ฟังตัวอย่างเสียง", text: "▶" });
+    play.addEventListener("click", () => {
+      const x = AE.sounds.find((y) => y.ref === s.value);
+      if (!x) return;
+      if (player) player.pause();
+      player = new Audio(x.url);
+      player.volume = Math.min(1, Math.max(0, num($("#aeSfxVol").value, 0.6)));
+      player.play().catch(() => toast("เล่นเสียงไม่ได้", "error"));
+    });
+    return el("span", { class: "ae-inline" }, [s, play]);
+  }
+  function sfxRow(it) {
+    return el("div", { class: "ae-row" }, [
+      el("label", { class: "small" }, ["ที่วินาที ", numInput("time", it.time ?? 0, "เวลา (วินาที)")]),
+      soundPicker(it.sound, false),
+      rowButtons(false),
+    ]);
+  }
   function textRow(it) {
     const input = el("textarea", { class: "input sm ae-text", "data-f": "text", rows: "2", maxlength: "120", placeholder: "ข้อความบนจอ (ขึ้นบรรทัดใหม่ได้ ไม่เกิน 3 บรรทัด)", "aria-label": "ข้อความบนจอ" });
     input.value = it.text || "";
@@ -151,6 +183,7 @@
       optSelect("style", AE.text_styles, it.style || "point", "รูปแบบ"),
       optSelect("position", AE.text_positions, it.position || "center-left", "ตำแหน่ง"),
       optSelect("animation", AE.text_animations, it.animation || "slide-left", "แอนิเมชัน"),
+      soundPicker(it.sfx, true),
       input,
       rowButtons(false),
     ]);
@@ -192,6 +225,7 @@
         style: $("[data-f=style]", r).value,
         position: $("[data-f=position]", r).value,
         animation: $("[data-f=animation]", r).value,
+        sfx: $("[data-f=sound]", r).value || null,
         point: r.dataset.point ? parseInt(r.dataset.point, 10) : null,
       }))
       .filter((it) => it.text);
@@ -200,6 +234,10 @@
       segments,
       subtitles: { burn: $("#aeBurn").checked, position: $("#aeSubPos").value, font_size: Math.round(num($("#aeFont").value, 28)), items },
       texts: { accent: $("#aeAccent").value, items: texts },
+      sfx: {
+        volume: num($("#aeSfxVol").value, 0.6),
+        items: [...sfxBox.children].map((r) => ({ time: num($("[data-f=time]", r).value), sound: $("[data-f=sound]", r).value })),
+      },
       music: { enabled: $("#aeMusic").checked, volume: num($("#aeVol").value, 0.25), fade_in: num($("#aeFadeIn").value, 1), fade_out: num($("#aeFadeOut").value, 2) },
       notes: $("#aeNotes").dataset.notes || "",
     };
@@ -210,6 +248,7 @@
     segBox.textContent = "";
     subBox.textContent = "";
     textBox.textContent = "";
+    sfxBox.textContent = "";
     (plan.segments || []).forEach((s) => segBox.append(segRow(s)));
     const subs = plan.subtitles || {};
     (subs.items || []).forEach((it) => subBox.append(subRow(it)));
@@ -219,6 +258,9 @@
     const texts = plan.texts || {}; // แผนเก่าก่อนมีข้อความบนจอไม่มีส่วนนี้
     (texts.items || []).forEach((it) => textBox.append(textRow(it)));
     $("#aeAccent").value = texts.accent || AE.text_accent;
+    const sfx = plan.sfx || {};
+    $("#aeSfxVol").value = sfx.volume ?? 0.6;
+    (sfx.items || []).forEach((it) => sfxBox.append(sfxRow(it)));
     const music = plan.music || {};
     $("#aeMusic").checked = music.enabled !== false;
     $("#aeVol").value = music.volume ?? 0.25;
@@ -236,7 +278,7 @@
 
   segBox.addEventListener("input", refresh);
   segBox.addEventListener("change", refresh);
-  for (const box of [segBox, subBox, textBox]) {
+  for (const box of [segBox, subBox, textBox, sfxBox]) {
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
       if (!b) return;
@@ -272,6 +314,59 @@
       textBox.append(textRow({ start: st, end: en }));
       $("[data-f=text]", textBox.lastElementChild).focus();
     });
+  $("#aeAddSfx").addEventListener("click", () => {
+    const last = [...sfxBox.children].pop();
+    sfxBox.append(sfxRow({ time: last ? num($("[data-f=time]", last).value) + 1 : 0 }));
+    refresh();
+  });
+
+  // ---------- เสียงของฉัน (ใช้ได้ทุกงาน) ----------
+  const mySounds = $("#aeMySounds");
+  function renderMySounds() {
+    if (!mySounds) return;
+    mySounds.textContent = "";
+    const mine = AE.sounds.filter((x) => x.delete_url);
+    if (!mine.length) mySounds.append(el("span", { class: "muted small", text: "ยังไม่มี" }));
+    mine.forEach((x) => {
+      const del = el("button", { type: "button", class: "icon-btn sm danger", title: "ลบเสียงนี้", "aria-label": "ลบเสียง " + x.label, text: "✕" });
+      del.addEventListener("click", async () => {
+        if (!confirm(`ลบเสียง "${x.label}"? แผนตัดต่อที่ใช้เสียงนี้จะไม่มีเสียงนี้เมื่อรวมวิดีโอใหม่`)) return;
+        const r = await post(x.delete_url, {});
+        if (!r.ok) return toast(r.error || "ลบเสียงไม่สำเร็จ", "error");
+        AE.sounds = AE.sounds.filter((y) => y !== x);
+        soundsChanged();
+      });
+      mySounds.append(el("span", { class: "pill sm" }, [x.label, del]));
+    });
+  }
+  function soundsChanged() {
+    document.querySelectorAll("#aeEditor select[data-f=sound]").forEach((s) => fillSounds(s, s.value, !!s.dataset.none));
+    renderMySounds();
+  }
+  renderMySounds();
+  const upBtn = $("#aeSfxUpload"),
+    upFile = $("#aeSfxFile");
+  if (upBtn) {
+    upBtn.addEventListener("click", () => upFile.click());
+    upFile.addEventListener("change", async () => {
+      if (!upFile.files.length) return;
+      const fd = new FormData();
+      fd.append("file", upFile.files[0]);
+      upFile.value = "";
+      upBtn.disabled = true;
+      try {
+        const res = await fetch(VG.sfxUploadUrl, { method: "POST", headers: { "X-CSRFToken": VG.csrf }, body: fd, credentials: "same-origin" });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(d.error || "อัปโหลดเสียงไม่สำเร็จ");
+        AE.sounds.push(d.sound);
+        soundsChanged();
+        toast("เพิ่มเสียงแล้ว");
+      } catch (e) {
+        toast(e.message, "error");
+      }
+      upBtn.disabled = false;
+    });
+  }
   $("#aeClose").addEventListener("click", () => {
     $("#aeEditor").hidden = true;
     showError("");

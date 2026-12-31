@@ -17,7 +17,7 @@ from django.core.files.base import ContentFile, File
 from django.db import close_old_connections
 from django.utils import timezone
 
-from . import client, editplan, media
+from . import client, editplan, media, sfx
 from .models import Scene, VideoProject
 
 log = logging.getLogger("videogen.worker")
@@ -182,8 +182,9 @@ def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict
                 log.warning("stored edit plan no longer fits the clips, falling back to plain stitch: %s", e)
                 warning = "แผนตัดต่อ AI ใช้กับความยาวคลิปปัจจุบันไม่ได้ จึงรวมแบบต่อคลิปตามลำดับแทน — ให้ AI วางแผนใหม่ได้"
             else:
-                media.render_plan(plan, paths, out, music_path, infos=infos)
-                return ""
+                sounds, missing = sfx.sound_paths(plan, done[0].project.user_id)
+                media.render_plan(plan, paths, out, music_path, infos=infos, sounds=sounds)
+                return "เสียงเอฟเฟกต์บางเสียงในแผนตัดต่อถูกลบไปแล้ว วิดีโอจึงไม่มีเสียงนั้น" if missing else ""
         else:
             log.warning("edit plan refers to scenes that are no longer completed, falling back to plain stitch")
             warning = "คลิปบางคลิปในแผนตัดต่อ AI ไม่มีแล้วหรือยังไม่เสร็จ จึงรวมแบบต่อคลิปตามลำดับแทน — ให้ AI วางแผนใหม่ได้"

@@ -96,10 +96,13 @@ def _subtitle_style(subs: dict) -> str:
 
 
 def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: str | None = None, fps: int = 24,
-                infos: list[dict] | None = None) -> None:
-    """ทำตามแผนตัดต่อ (ผ่าน editplan.validate_plan แล้ว): ตัดช่วง → เรียงลำดับ → ทรานซิชัน → ซับไตเติล → ข้อความบนจอ → เพลง"""
+                infos: list[dict] | None = None, sounds: dict[str, str] | None = None) -> None:
+    """ทำตามแผนตัดต่อ (ผ่าน editplan.validate_plan แล้ว): ตัดช่วง → เรียงลำดับ → ทรานซิชัน → ซับไตเติล → ข้อความบนจอ → เพลง → เสียงเอฟเฟกต์
+
+    sounds: {เสียงในแผน: path} — เสียงที่ไม่มีใน dict จะถูกข้าม (ผู้เรียกเป็นคนแจ้งผู้ใช้, ดู sfx.sound_paths)
+    """
     from . import textfx
-    from .editplan import segment_length, timeline_duration
+    from .editplan import segment_length, sound_events, timeline_duration
 
     infos = infos or [probe(p) for p in clip_paths]
     first = next((i for i in infos if i["width"]), {"width": 1280, "height": 720})
@@ -153,6 +156,24 @@ def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: st
         filters.append(f"{aacc}[mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]")
         aacc = "[aout]"
         next_input += 1
+
+    events = [(t, ref) for t, ref in sound_events(plan) if ref in (sounds or {})]
+    if events:
+        volume, mix = plan["sfx"]["volume"], []
+        for ref in dict.fromkeys(ref for _, ref in events):  # เสียงเดียวกันใช้หลายครั้ง = input เดียวแล้ว asplit
+            times = [t for t, r in events if r == ref]
+            args += ["-i", os.path.abspath(sounds[ref])]
+            tags = [f"[fx{next_input}_{k}]" for k in range(len(times))]
+            filters.append(f"[{next_input}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                           f"volume={volume:.2f},asplit={len(times)}{''.join(tags)}")
+            for k, t in enumerate(times):
+                filters.append(f"{tags[k]}adelay={round(t * 1000)}:all=1[fd{next_input}_{k}]")
+                mix.append(f"[fd{next_input}_{k}]")
+            next_input += 1
+        # duration=first → เสียงที่ยาวเกินท้ายวิดีโอถูกตัด; limiter กันเสียงแตกเมื่อหลายเสียงซ้อนกัน
+        filters.append(f"{aacc}{''.join(mix)}amix=inputs={len(mix) + 1}:duration=first:dropout_transition=0:normalize=0,"
+                       "alimiter=limit=0.95:level=disabled[afx]")
+        aacc = "[afx]"
 
     subs = plan.get("subtitles") or {}
     items = subs.get("items") or []

@@ -11,13 +11,14 @@ import tempfile
 from unittest import mock, skipUnless
 
 from django.core.files import File
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import User
 
-from . import editplan, media, textfx, worker
-from .models import EditPlan, Scene, VideoProject
+from . import editplan, media, sfx, textfx, worker
+from .models import EditPlan, Scene, SoundEffect, VideoProject
 
 
 def _plan(*segments, subs=None, music=None):
@@ -181,7 +182,7 @@ class OnScreenTextTests(TestCase):
         t = self._texts({"start": 1, "end": 99, "text": " a  b \n\n c "}, accent="#ABCDEF")
         self.assertEqual(t["accent"], "#abcdef")
         self.assertEqual(t["items"], [{"start": 1, "end": 6, "text": "a b\nc", "style": "tag", "position": "center",
-                                       "animation": "fade", "point": None}])
+                                       "animation": "fade", "sfx": None, "point": None}])
 
     def test_rejects_bad_values(self):
         ok = {"start": 0, "end": 2, "text": "x"}
@@ -235,6 +236,36 @@ class OnScreenTextTests(TestCase):
         textfx._place([hook, *crowd], 1600, 900)
         self.assertEqual(hook["y"], textfx.ANCHOR_WIDE["top"] * 900)
         self.assertLessEqual(max(i["y"] + i["h"] for i in crowd), 900)
+
+
+class SfxPlanTests(TestCase):
+    def _plan(self, **extra):
+        return editplan.validate_plan(_plan({"clip": 0}) | extra, [6.0])
+
+    def test_defaults_and_merged_events(self):
+        self.assertEqual(self._plan()["sfx"], {"volume": 0.6, "items": []})
+        plan = self._plan(texts=[{"start": 2, "end": 4, "text": "x", "sfx": "pop"}, {"start": 0, "end": 4, "text": "y", "sfx": "none"}],
+                          sfx={"volume": 0.3, "items": [{"time": 3, "sound": "user:12"}, {"time": 1, "sound": "spray"}]})
+        self.assertEqual(editplan.sound_events(plan), [(1, "spray"), (2, "pop"), (3, "user:12")])
+
+    def test_rejects_bad_sounds(self):
+        for extra in ({"sfx": [{"time": 1, "sound": "../../etc/passwd"}]}, {"sfx": [{"time": 1, "sound": "user:x"}]},
+                      {"sfx": [{"time": 6, "sound": "pop"}]}, {"sfx": {"volume": 2}}, {"sfx": ["pop"]},
+                      {"texts": [{"start": 0, "end": 2, "text": "x", "sfx": "boom"}]}):
+            with self.assertRaises(editplan.PlanError):
+                self._plan(**extra)
+
+    def test_builtin_files_exist(self):
+        for name in editplan.SFX_BUILTIN:
+            self.assertTrue((sfx.BUILTIN_DIR / f"{name}.wav").exists(), name)
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_ai_can_only_use_listed_user_sounds(self, chat):
+        chat.side_effect = [_plan({"clip": 0}) | {"sfx": [{"time": 0, "sound": ref}]} for ref in ("user:9", "user:3")]
+        plan = editplan.plan_edit("k", "m", [{"duration": 6.0}], user_sounds={"user:3": "เปิดฝา"})
+        self.assertEqual(plan["sfx"]["items"][0]["sound"], "user:3")
+        self.assertIn("user:3: เปิดฝา", chat.call_args_list[0].args[3])
+        self.assertIn("unknown sound user:9", chat.call_args_list[1].args[3])
 
 
 def _have_ffmpeg() -> bool:
@@ -311,6 +342,24 @@ class RenderPlanTests(TestCase):
             blue = sum(1 for i in range(0, len(px), 3) if px[i + 2] > 180 and px[i] < 80)
             self.assertGreater(blue, 500, anim)  # พื้นหลังจุดขายสีน้ำเงินบนคลิปสีแดง
 
+    def test_sound_effects_play_at_their_time(self):
+        plan = editplan.validate_plan(_plan({"clip": 0}) | {
+            "texts": [{"start": 0.5, "end": 1.9, "text": "x", "sfx": "ding"}],
+            "sfx": {"volume": 1, "items": [{"time": 1.8, "sound": "pop"}, {"time": 1.0, "sound": "user:99"}]}}, [2.0])
+        paths, missing = sfx.sound_paths(plan, 0)
+        self.assertEqual((set(paths), missing), ({"ding", "pop"}, {"user:99"}))
+        out = os.path.join(self.tmp, "sfx.mp4")
+        media.render_plan(plan, [self.c], out, sounds=paths)  # คลิปไม่มีเสียง → ที่ได้ยินคือเอฟเฟกต์ล้วน
+        self.assertAlmostEqual(media.probe(out)["duration"], 2.0, delta=0.15)
+
+        def peak(start, length):
+            err = subprocess.run([media.ffmpeg_exe(), "-ss", str(start), "-t", str(length), "-i", out, "-af", "volumedetect",
+                                  "-f", "null", "-"], capture_output=True).stderr.decode()
+            return float(re.search(r"max_volume: (\S+) dB", err).group(1))
+        self.assertLess(peak(0, 0.4), -50)
+        self.assertGreater(peak(0.5, 0.2), -12)
+        self.assertGreater(peak(1.8, 0.15), -12)
+
     def test_soft_subtitles_track(self):
         _, _, out = self._render(_plan({"clip": 0}, subs=[{"start": 0, "end": 1, "text": "soft"}]) |
                                  {"subtitles": {"burn": False, "items": [{"start": 0, "end": 1, "text": "soft"}]}})
@@ -380,6 +429,23 @@ class AutoEditApiTests(TestCase):
         self.assertIn("1. ไม่เหนียว\n2. พกง่าย", chat.call_args.args[3])
         draft = EditPlan.objects.get(pk=r.json()["plan_id"])
         self.assertEqual(draft.as_dict()["selling_points"], "- ไม่เหนียว\n- พกง่าย")
+
+    def test_apply_rejects_other_users_sound_and_worker_survives_deleted_one(self):
+        other = SoundEffect.objects.create(user=User.objects.create_user("v", password="pw"), name="x")
+        mine = SoundEffect(user=self.user, name="ของฉัน")
+        mine.file.save("m.wav", SimpleUploadedFile("m.wav", b"x"))
+        plan = {"segments": [{"clip": 0}, {"clip": 1}], "sfx": [{"time": 1, "sound": other.ref}]}
+        self.assertEqual(self._post("videogen:api_edit_plan_apply", {"plan": plan}).status_code, 400)
+        plan["sfx"][0]["sound"] = mine.ref
+        self.assertEqual(self._post("videogen:api_edit_plan_apply", {"plan": plan}).status_code, 200)
+        self.project.refresh_from_db()
+        with mock.patch("videogen.media.render_plan") as render:
+            self.assertEqual(worker._render_final(self.scenes, "out.mp4", None, self.project.config), "")
+            self.assertEqual(render.call_args.kwargs["sounds"], {mine.ref: mine.file.path})
+            path = mine.file.path
+            mine.delete()
+            self.assertFalse(os.path.exists(path))
+            self.assertIn("ถูกลบ", worker._render_final(self.scenes, "out.mp4", None, self.project.config))
 
     def test_brief_field_has_no_maxlength(self):
         html = self.client.get(reverse("videogen:project", args=[self.project.pk])).content.decode()
@@ -663,3 +729,40 @@ class EditPlanHistoryTests(TestCase):
         r = self.client.get(reverse("videogen:project", args=[self.project.pk]))
         self.assertContains(r, "เฉพาะบัญชี Pro / Admin")
         self.assertNotContains(r, 'id="aePlanBtn"')
+
+
+@skipUnless(_have_ffmpeg(), "ffmpeg not available")
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class SoundUploadTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user("u", password="pw", role=User.Role.PRO)
+        self.client.force_login(self.user)
+
+    def _wav(self, seconds):
+        return subprocess.run([media.ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", f"sine=duration={seconds}", "-f", "mp3", "-"],
+                              capture_output=True, check=True).stdout
+
+    def _upload(self, name, data):
+        return self.client.post(reverse("videogen:api_sfx_upload"), {"file": SimpleUploadedFile(name, data)})
+
+    def test_upload_play_and_delete_are_private(self):
+        r = self._upload("เปิดฝา.mp3", self._wav(1))
+        self.assertEqual(r.status_code, 200, r.content)
+        sound = r.json()["sound"]
+        self.assertEqual(sound["label"], "เปิดฝา")
+        r = self.client.get(sound["url"])
+        self.assertEqual((r.status_code, r["Content-Type"]), (200, "audio/wav"))
+        self.assertEqual(b"".join(r.streaming_content)[:4], b"RIFF")
+        self.client.force_login(User.objects.create_user("v", password="pw", role=User.Role.PRO))
+        self.assertEqual(self.client.get(sound["url"]).status_code, 404)
+        self.assertEqual(self.client.post(sound["delete_url"]).status_code, 404)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(sound["delete_url"]).status_code, 200)
+        self.assertFalse(SoundEffect.objects.exists())
+
+    def test_rejects_bad_files(self):
+        for name, data in (("a.exe", b"x"), ("a.mp3", b"not audio"), ("a.wav", b""), ("long.mp3", self._wav(17))):
+            self.assertEqual(self._upload(name, data).status_code, 400, name)
+        self.user.role = User.Role.MEMBER
+        self.user.save()
+        self.assertEqual(self._upload("a.mp3", self._wav(1)).status_code, 403)
