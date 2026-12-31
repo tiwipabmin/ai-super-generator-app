@@ -181,7 +181,7 @@ class OnScreenTextTests(TestCase):
                          {"accent": editplan.DEFAULT_ACCENT, "items": []})
         t = self._texts({"start": 1, "end": 99, "text": " a  b \n\n c "}, accent="#ABCDEF")
         self.assertEqual(t["accent"], "#abcdef")
-        self.assertEqual(t["items"], [{"start": 1, "end": 6, "text": "a b\nc", "style": "tag", "position": "center",
+        self.assertEqual(t["items"], [{"start": 1, "end": 6, "text": "a b\nc", "style": "tag", "position": "bottom-left",
                                        "animation": "fade", "sfx": None, "point": None}])
 
     def test_rejects_bad_values(self):
@@ -341,6 +341,21 @@ class RenderPlanTests(TestCase):
                 {"start": 0.2, "end": 2.8, "text": "ไม่เหนียว", "style": "point", "animation": anim}]}})
             blue = sum(1 for i in range(0, len(px), 3) if px[i + 2] > 180 and px[i] < 80)
             self.assertGreater(blue, 500, anim)  # พื้นหลังจุดขายสีน้ำเงินบนคลิปสีแดง
+
+    def test_thai_subtitles_use_bundled_font(self):
+        """เครื่องที่ไม่มีฟอนต์ไทยต้องไม่ได้ซับเป็นกล่องว่าง — libass ต้องเลือก Kanit ที่มากับแอป"""
+        plan = editplan.validate_plan(_plan({"clip": 0}, subs=[{"start": 0, "end": 2, "text": "ภาษาไทย"}]), [3.0])
+        real, logs = media._run, []
+
+        def run(args, **kw):
+            p = real(["-loglevel", "verbose", *args], **kw)
+            logs.append(p.stderr.decode("utf-8", "replace"))
+            return p
+        with self.settings(VIDEO_SUBTITLE_FONT=""), mock.patch.object(media, "_run", side_effect=run):
+            media.render_plan(plan, [self.a], os.path.join(self.tmp, "thai.mp4"))
+        picked = re.findall(r"fontselect: .*", logs[-1])
+        self.assertTrue(picked, logs[-1][-800:])
+        self.assertTrue(all("-> Kanit-SemiBold" in ln for ln in picked), picked)
 
     def test_sound_effects_play_at_their_time(self):
         plan = editplan.validate_plan(_plan({"clip": 0}) | {

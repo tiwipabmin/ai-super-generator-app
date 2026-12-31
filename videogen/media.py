@@ -85,13 +85,14 @@ def write_srt(items: list[dict], path: str) -> None:
 
 
 def _subtitle_style(subs: dict) -> str:
+    from . import textfx
+
     # libass วัดขนาดตัวอักษรเทียบกับความสูง 288 (PlayResY) → ปรับให้ font_size หมายถึง px ที่ 720p
     size = max(8, round(subs["font_size"] * 288 / 720))
     style = [f"FontSize={size}", "Alignment=" + ("8" if subs["position"] == "top" else "2"),
              "MarginV=20", "Outline=2", "Shadow=0", "BorderStyle=1"]
-    font = getattr(settings, "VIDEO_SUBTITLE_FONT", "")
-    if font:
-        style.append(f"FontName={font}")
+    # ต้องระบุฟอนต์เสมอ: ฟอนต์เริ่มต้นของ libass (Arial) บน Linux มักถูกแทนด้วยฟอนต์ที่ไม่มีอักษรไทย → ซับเป็นกล่องว่าง
+    style.append(f"FontName={getattr(settings, 'VIDEO_SUBTITLE_FONT', '') or textfx.FONT_NAME}")
     return ",".join(style)
 
 
@@ -183,7 +184,8 @@ def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: st
             write_srt(items, os.path.join(tmp, "subs.srt"))
             if subs.get("burn", True):
                 # รัน ffmpeg ใน tmp แล้วอ้างชื่อไฟล์เฉย ๆ — เลี่ยงการ escape path (C:\ ...) ใน filtergraph
-                filters.append(f"{vacc}subtitles=subs.srt:force_style='{_subtitle_style(subs)}'[vsub]")
+                textfx.copy_font(tmp)
+                filters.append(f"{vacc}subtitles=subs.srt:fontsdir=.:force_style='{_subtitle_style(subs)}'[vsub]")
                 vacc = "[vsub]"
             else:
                 args += ["-i", "subs.srt"]
