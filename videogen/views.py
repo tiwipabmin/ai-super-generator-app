@@ -18,8 +18,8 @@ from django.views.decorators.http import require_GET, require_POST
 from chat import openrouter
 from chat.views import _fallback_free_model
 
-from . import client, editplan, media
-from .models import EditPlan, PostCaption, Scene, SceneVersion, VideoProject, close_applied_plans
+from . import client, editplan, media, sfx
+from .models import EditPlan, PostCaption, Scene, SceneVersion, SoundEffect, VideoProject, close_applied_plans
 from .worker import compose_prompt
 
 logger = logging.getLogger(__name__)
@@ -112,6 +112,7 @@ def _autoedit_context(user, project: VideoProject, scenes: list[Scene]) -> dict:
         "transitions": list(editplan.TRANSITIONS),
         "text_styles": editplan.TEXT_STYLES, "text_positions": editplan.TEXT_POSITIONS,
         "text_animations": editplan.TEXT_ANIMATIONS, "text_accent": editplan.DEFAULT_ACCENT,
+        "sounds": sfx.sound_list(user),
     }
 
 
@@ -162,6 +163,9 @@ def file_view(request, kind, pk):
     elif kind == "version":
         obj = get_object_or_404(SceneVersion, pk=pk, scene__project__user=request.user)
         f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.scene.project.title)}-scene{obj.scene.index + 1:02d}-v{obj.version}.mp4"
+    elif kind == "sfx":
+        obj = get_object_or_404(SoundEffect, pk=pk, user=request.user)
+        f, ctype, name = obj.file, "audio/wav", f"{_slug(obj.name)}.wav"
     else:
         obj = get_object_or_404(VideoProject, pk=pk, user=request.user)
         if kind == "final":
@@ -414,7 +418,8 @@ def api_edit_plan(request, pk):
         plan = editplan.plan_edit(
             api_key, model, clips, brief, target_duration=target,
             language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())),
-            selling_points=editplan.split_selling_points(selling_points))
+            selling_points=editplan.split_selling_points(selling_points),
+            user_sounds={s.ref: s.name for s in request.user.sound_effects.all()})
     except editplan.PlanError as e:
         return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
     except (ValueError, requests.RequestException) as e:
@@ -479,6 +484,8 @@ def api_edit_plan_apply(request, pk):
             plan = editplan.validate_plan(req.get("plan"), [c["duration"] for c in clips])
         except editplan.PlanError as e:
             return JsonResponse({"error": str(e), "problems": e.errors}, status=400)
+        if sfx.sound_paths(plan, request.user.pk)[1]:
+            return _bad("แผนนี้ใช้เสียงเอฟเฟกต์ที่ถูกลบไปแล้ว — เลือกเสียงอื่นหรือเอาออกก่อน")
         cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, scene_ids
         close_applied_plans(p, EditPlan.Status.REPLACED)
         now = timezone.now()

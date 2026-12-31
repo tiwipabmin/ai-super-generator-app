@@ -51,6 +51,21 @@
     <div class="ae-rows" id="aeTexts"></div>
     <button type="button" class="btn btn-ghost sm" id="aeAddText">+ เพิ่มข้อความ</button>
 
+    <h4>เสียงเอฟเฟกต์ <span class="muted small">เสียงที่ผูกกับข้อความเลือกได้ในแถวของข้อความ ส่วนนี้ใช้วางเสียงตามเวลาในภาพ</span></h4>
+    <div class="ae-inline">
+      <label class="small">ความดังเสียงเอฟเฟกต์ <input class="input sm ae-num" type="number" id="aeSfxVol" min="0" max="1" step="0.05"></label>
+    </div>
+    <div class="ae-rows" id="aeSfx"></div>
+    <button type="button" class="btn btn-ghost sm" id="aeAddSfx">+ เพิ่มเสียง</button>
+    {% if autoedit.allowed %}
+    <div class="ae-inline">
+      <span class="muted small">เสียงของฉัน:</span>
+      <span class="ae-inline" id="aeMySounds"></span>
+      <button type="button" class="btn btn-ghost sm" id="aeSfxUpload">อัปโหลดเสียง (ไม่เกิน 15 วินาที)</button>
+      <input type="file" id="aeSfxFile" accept=".wav,.mp3,.m4a,.ogg,.flac,.aac" hidden>
+    </div>
+    {% endif %}
+
     <h4>เพลงประกอบ</h4>
     <div class="ae-inline">
       <label class="small"><input type="checkbox" id="aeMusic"> ใช้เพลงประกอบ</label>

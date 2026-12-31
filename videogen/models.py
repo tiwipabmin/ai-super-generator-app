@@ -223,6 +223,29 @@ def close_applied_plans(project: VideoProject, status: str) -> None:
     project.edit_plans.filter(status=EditPlan.Status.APPLIED).update(status=status, closed_at=timezone.now())
 
 
+def sfx_upload_to(instance, filename):
+    return f"videogen/{instance.user_id}/sfx/{filename}"
+
+
+class SoundEffect(models.Model):
+    """เสียงเอฟเฟกต์ที่ผู้ใช้อัปโหลด ใช้ได้ทุกงานของตัวเอง — แผนตัดต่ออ้างด้วย "user:<id>" (เสียงที่มากับแอปอยู่ใน static/sfx)"""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="sound_effects")
+    name = models.CharField(max_length=80)
+    file = models.FileField(upload_to=sfx_upload_to)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["name", "id"]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def ref(self) -> str:
+        return f"user:{self.pk}"
+
+
+@receiver(post_delete, sender=SoundEffect)
 @receiver(post_delete, sender=SceneVersion)
 @receiver(post_delete, sender=Scene)
 def _delete_scene_file(sender, instance, **kwargs):

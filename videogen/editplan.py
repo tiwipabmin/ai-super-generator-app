@@ -11,7 +11,8 @@
                 "items": [{"start": 0.0, "end": 2.5, "text": "..."}]},   # เวลาบนไทม์ไลน์ผลลัพธ์
   "texts": {"accent": "#1f7a4d",                                # ข้อความบนจอ (จุดขาย/พาดหัว) เวลาบนไทม์ไลน์ผลลัพธ์ ซ้อนกันได้
             "items": [{"start": 0.3, "end": 3, "text": "บรรทัด 1\\nบรรทัด 2", "style": "hook", "position": "top",
-                       "animation": "pop", "point": null}]},   # point = ข้อที่เท่าไรของจุดขายที่ผู้ใช้กรอก (เริ่มที่ 1)
+                       "animation": "pop", "sfx": "pop", "point": null}]},   # point = ข้อที่เท่าไรของจุดขายที่ผู้ใช้กรอก (เริ่มที่ 1)
+  "sfx": {"volume": 0.6, "items": [{"time": 6.0, "sound": "spray"}]},   # เสียงที่ไม่ผูกกับข้อความ; "user:<id>" = เสียงที่ผู้ใช้อัปโหลด
   "music": {"enabled": true, "volume": 0.25, "fade_in": 1.0, "fade_out": 2.0},
   "notes": "เหตุผลสั้น ๆ"
 }
@@ -38,6 +39,11 @@ TEXT_POSITIONS = {"top": "บน", "center": "กลาง", "bottom": "ล่�
                   "top-left": "บนซ้าย", "center-left": "กลางซ้าย", "bottom-left": "ล่างซ้าย"}
 TEXT_ANIMATIONS = {"pop": "เด้งเข้า", "slide-left": "เลื่อนจากซ้าย", "slide-right": "เลื่อนจากขวา",
                    "slide-up": "เลื่อนขึ้น", "fade": "ค่อย ๆ ปรากฏ", "none": "ไม่มี"}
+# เสียงเอฟเฟกต์ที่มากับแอป (static/sfx/<ชื่อ>.wav) — เสียงของผู้ใช้อ้างด้วย "user:<id ของ SoundEffect>"
+SFX_BUILTIN = {"pop": "ป๊อป", "click": "คลิก", "whoosh": "วูบ (เลื่อนเข้า)", "ding": "ติ๊ง", "sparkle": "ประกาย",
+               "spray": "สเปรย์", "impact": "กระแทกทุ้ม"}
+USER_SFX = re.compile(r"user:\d{1,18}")
+MAX_SFX = 60
 MAX_TEXTS = 60
 MAX_TEXT_CHARS = 120
 MAX_TEXT_LINES = 3
@@ -107,8 +113,18 @@ PLAN_SCHEMA = {
                                              "style": {"enum": list(TEXT_STYLES)},
                                              "position": {"enum": list(TEXT_POSITIONS)},
                                              "animation": {"enum": list(TEXT_ANIMATIONS)},
+                                             "sfx": {"type": ["string", "null"]},
                                              "point": {"type": ["integer", "null"], "minimum": 1}}},
                 },
+            },
+        },
+        "sfx": {
+            "type": "object",
+            "properties": {
+                "volume": {"type": "number", "minimum": 0, "maximum": 1},
+                "items": {"type": "array", "maxItems": MAX_SFX,
+                          "items": {"type": "object", "required": ["time", "sound"],
+                                    "properties": {"time": {"type": "number", "minimum": 0}, "sound": {"type": "string"}}}},
             },
         },
         "music": {
@@ -137,6 +153,47 @@ def timeline_duration(plan: dict) -> float:
     """ความยาวผลลัพธ์ = ผลรวมช่วง − ส่วนที่ทับกันจากทรานซิชัน"""
     segs = plan["segments"]
     return sum(segment_length(s) for s in segs) - sum(s["transition"]["duration"] for s in segs[1:])
+
+
+def _valid_sound(ref) -> bool:
+    """รูปแบบถูกต้องเท่านั้น — เสียงของผู้ใช้มีจริงและเป็นเจ้าของหรือไม่ ตรวจใน sfx.unknown_refs"""
+    return isinstance(ref, str) and (ref in SFX_BUILTIN or USER_SFX.fullmatch(ref) is not None)
+
+
+def _validate_sfx(sfx_in, total: float, errors: list[str]) -> dict:
+    sfx_in = sfx_in or {}
+    if isinstance(sfx_in, list):
+        sfx_in = {"items": sfx_in}
+    if not isinstance(sfx_in, dict):
+        errors.append("sfx must be an object")
+        sfx_in = {}
+    vol = _num(sfx_in.get("volume", 0.6))
+    if vol is None or not 0 <= vol <= 1:
+        errors.append("sfx.volume must be 0..1")
+    items_in = sfx_in.get("items") or []
+    if not isinstance(items_in, list):
+        errors.append("sfx.items must be an array")
+        items_in = []
+    if len(items_in) > MAX_SFX:
+        errors.append(f"too many sound effects ({len(items_in)} > {MAX_SFX})")
+    items = []
+    for i, it in enumerate(items_in[:MAX_SFX]):
+        where = f"sfx.items[{i}]"
+        t = _num(it.get("time")) if isinstance(it, dict) else None
+        if t is None or not 0 <= t < total:
+            errors.append(f"{where}.time must be within the video (0..{total:.2f}s)")
+        elif not _valid_sound(it.get("sound")):
+            errors.append(f"{where}.sound must be one of {', '.join(SFX_BUILTIN)} or a listed user sound")
+        else:
+            items.append({"time": round(t, 3), "sound": it["sound"]})
+    items.sort(key=lambda s: s["time"])
+    return {"volume": round(vol or 0, 3), "items": items}
+
+
+def sound_events(plan: dict) -> list[tuple[float, str]]:
+    """เสียงทั้งหมดของแผน (ผูกกับข้อความ + วางเอง) เป็น (เวลา, เสียง) เรียงตามเวลา"""
+    events = [(t["start"], t["sfx"]) for t in (plan.get("texts") or {}).get("items") or [] if t.get("sfx")]
+    return sorted(events + [(s["time"], s["sound"]) for s in (plan.get("sfx") or {}).get("items") or []])
 
 
 def _validate_texts(texts_in, total: float, errors: list[str]) -> dict:
@@ -191,11 +248,17 @@ def _validate_texts(texts_in, total: float, errors: list[str]) -> dict:
                 errors.append(f"{where}.{key} must be one of {', '.join(allowed)}")
                 value = default
             picked[key] = value
+        sound = it.get("sfx") or None
+        if sound == "none":
+            sound = None
+        if sound is not None and not _valid_sound(sound):
+            errors.append(f"{where}.sfx must be one of {', '.join(SFX_BUILTIN)}, a listed user sound, or null")
+            sound = None
         point = it.get("point")
         if point is not None and (isinstance(point, bool) or not isinstance(point, int) or point < 1):
             errors.append(f"{where}.point must be a selling point number (1, 2, ...) or null")
             point = None
-        items.append({"start": round(st, 3), "end": round(en, 3), "text": text, **picked, "point": point})
+        items.append({"start": round(st, 3), "end": round(en, 3), "text": text, **picked, "sfx": sound, "point": point})
     items.sort(key=lambda t: t["start"])
     for i, a in enumerate(items):
         shown = sum(1 for b in items[:i + 1] if b["position"] == a["position"] and b["end"] > a["start"])
@@ -328,6 +391,7 @@ def validate_plan(plan, clip_durations: list[float]) -> dict:
                                "font_size": int(font_size), "items": items}
 
     normalized["texts"] = _validate_texts(plan.get("texts"), total, errors)
+    normalized["sfx"] = _validate_sfx(plan.get("sfx"), total, errors)
 
     music_in = plan.get("music") or {}
     if not isinstance(music_in, dict):
@@ -385,6 +449,10 @@ SYSTEM_PROMPT = (
     "point must shorten exactly one of them without changing its meaning, and set `point` to its number. When none are "
     "listed, only use claims written in the brief. Text that the brief dictates must be kept word for word.\n"
     "- if the brief gives no selling points and does not ask for on-screen text, leave texts.items empty.\n"
+    f"- sound effects: a text's `sfx` plays when that text appears; sfx.items are for moments in the picture (`time` on the "
+    f"OUTPUT timeline). Built-in sounds: {', '.join(SFX_BUILTIN)}; user sounds, when listed, use their id. Be subtle: a few "
+    "well-placed sounds, never two at the same moment, volume 0.3-0.7. Follow the brief when it asks for specific sounds "
+    "or for none.\n"
     "Respond with ONLY a JSON object (no markdown) matching this JSON Schema:\n"
 )
 
@@ -402,7 +470,8 @@ def _clip_lines(clips: list[dict]) -> str:
 
 
 def build_user_prompt(clips: list[dict], brief: str = "", target_duration: float | None = None,
-                      language: str = "th", has_music: bool = False, selling_points: list[str] | None = None) -> str:
+                      language: str = "th", has_music: bool = False, selling_points: list[str] | None = None,
+                      user_sounds: dict[str, str] | None = None) -> str:
     lang = client.LANG_NAME.get(language, language or "Thai")
     parts = [f"Source clips:\n{_clip_lines(clips)}",
              f"Total source footage: {sum(float(c['duration']) for c in clips):.2f}s",
@@ -410,6 +479,8 @@ def build_user_prompt(clips: list[dict], brief: str = "", target_duration: float
              f"Background music track available: {'yes' if has_music else 'no (set music.enabled=false)'}"]
     if target_duration:
         parts.append(f"Target output duration: about {float(target_duration):.0f}s")
+    if user_sounds:
+        parts.append("User sounds (id: name):\n" + "\n".join(f"- {ref}: {name}" for ref, name in user_sounds.items()))
     if selling_points:
         parts.append("Product selling points from the user (the only claims allowed in style point texts):\n"
                      + "\n".join(f"{n}. {s}" for n, s in enumerate(selling_points, 1)))
@@ -436,9 +507,15 @@ def _check_points(plan: dict, selling_points: list[str]) -> None:
         raise PlanError(errors)
 
 
+def _check_sounds(plan: dict, user_sounds: dict[str, str]) -> None:
+    unknown = {ref for _, ref in sound_events(plan) if ref not in SFX_BUILTIN and ref not in user_sounds}
+    if unknown:
+        raise PlanError([f"unknown sound {ref}: use a built-in sound or a listed user sound id" for ref in sorted(unknown)])
+
+
 def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, target_duration: float | None = None,
               language: str = "th", has_music: bool = False, style_block: str = "", attempts: int = 2,
-              selling_points: list[str] | None = None) -> dict:
+              selling_points: list[str] | None = None, user_sounds: dict[str, str] | None = None) -> dict:
     """ขอแผนตัดต่อจาก LLM แล้วตรวจ — ถ้าไม่ผ่าน ส่งรายการข้อผิดพลาดกลับไปให้แก้ (สูงสุด `attempts` รอบ)
 
     clips: [{"duration": float, "description": str, "narration": str}, ...] เรียงตาม index
@@ -451,7 +528,7 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
     system = SYSTEM_PROMPT + json.dumps(PLAN_SCHEMA, separators=(",", ":"))
     if style_block.strip():
         system += "\n\nThis user's editing preferences (follow unless the brief says otherwise):\n" + style_block.strip()[:800]
-    user = build_user_prompt(clips, brief, target_duration, language, has_music, selling_points)
+    user = build_user_prompt(clips, brief, target_duration, language, has_music, selling_points, user_sounds)
     last_err: PlanError | None = None
     for attempt in range(max(1, attempts)):
         prompt = user
@@ -462,6 +539,7 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
         try:
             plan = validate_plan(raw, durations)
             _check_points(plan, selling_points or [])
+            _check_sounds(plan, user_sounds or {})
         except PlanError as e:
             log.info("edit plan attempt %s rejected: %s", attempt + 1, e.errors)
             last_err = e
