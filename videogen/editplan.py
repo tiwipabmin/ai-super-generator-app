@@ -9,6 +9,9 @@
   ],
   "subtitles": {"burn": true, "position": "bottom", "font_size": 28,
                 "items": [{"start": 0.0, "end": 2.5, "text": "..."}]},   # เวลาบนไทม์ไลน์ผลลัพธ์
+  "texts": {"accent": "#1f7a4d",                                # ข้อความบนจอ (จุดขาย/พาดหัว) เวลาบนไทม์ไลน์ผลลัพธ์ ซ้อนกันได้
+            "items": [{"start": 0.3, "end": 3, "text": "บรรทัด 1\\nบรรทัด 2", "style": "hook", "position": "top",
+                       "animation": "pop", "point": null}]},   # point = ข้อที่เท่าไรของจุดขายที่ผู้ใช้กรอก (เริ่มที่ 1)
   "music": {"enabled": true, "volume": 0.25, "fade_in": 1.0, "fade_out": 2.0},
   "notes": "เหตุผลสั้น ๆ"
 }
@@ -16,6 +19,7 @@
 import json
 import logging
 import math
+import re
 
 from . import client
 
@@ -28,6 +32,18 @@ SUB_POSITIONS = ("bottom", "top")
 MAX_SEGMENTS = 100
 MAX_SUBTITLES = 300
 MAX_SUB_CHARS = 200
+# ข้อความบนจอ: ค่า → ชื่อที่แสดงในหน้าแก้แผน (ลักษณะจริงอยู่ใน textfx.py)
+TEXT_STYLES = {"hook": "พาดหัว", "point": "จุดขาย (มีพื้นหลัง)", "tag": "ป้ายข้อความ"}
+TEXT_POSITIONS = {"top": "บน", "center": "กลาง", "bottom": "ล่าง",
+                  "top-left": "บนซ้าย", "center-left": "กลางซ้าย", "bottom-left": "ล่างซ้าย"}
+TEXT_ANIMATIONS = {"pop": "เด้งเข้า", "slide-left": "เลื่อนจากซ้าย", "slide-right": "เลื่อนจากขวา",
+                   "slide-up": "เลื่อนขึ้น", "fade": "ค่อย ๆ ปรากฏ", "none": "ไม่มี"}
+MAX_TEXTS = 60
+MAX_TEXT_CHARS = 120
+MAX_TEXT_LINES = 3
+MAX_TEXT_STACK = 4         # ข้อความที่แสดงพร้อมกันในตำแหน่งเดียวกัน
+MIN_TEXT_TIME = 0.5
+DEFAULT_ACCENT = "#1f7a4d"
 MIN_SEGMENT = 0.3          # วินาที — ช่วงที่สั้นกว่านี้ดูเหมือนภาพกระตุก
 MAX_TRANSITION = 3.0
 EDGE_TOLERANCE = 0.05      # LLM มักปัดเลขเกินความยาวคลิปเล็กน้อย → ยอมแล้วตัดให้พอดี
@@ -79,6 +95,22 @@ PLAN_SCHEMA = {
                 },
             },
         },
+        "texts": {
+            "type": "object",
+            "properties": {
+                "accent": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+                "items": {
+                    "type": "array", "maxItems": MAX_TEXTS,
+                    "items": {"type": "object", "required": ["start", "end", "text"],
+                              "properties": {"start": {"type": "number", "minimum": 0}, "end": {"type": "number"},
+                                             "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT_CHARS},
+                                             "style": {"enum": list(TEXT_STYLES)},
+                                             "position": {"enum": list(TEXT_POSITIONS)},
+                                             "animation": {"enum": list(TEXT_ANIMATIONS)},
+                                             "point": {"type": ["integer", "null"], "minimum": 1}}},
+                },
+            },
+        },
         "music": {
             "type": "object",
             "properties": {"enabled": {"type": "boolean"}, "volume": {"type": "number", "minimum": 0, "maximum": 1},
@@ -105,6 +137,71 @@ def timeline_duration(plan: dict) -> float:
     """ความยาวผลลัพธ์ = ผลรวมช่วง − ส่วนที่ทับกันจากทรานซิชัน"""
     segs = plan["segments"]
     return sum(segment_length(s) for s in segs) - sum(s["transition"]["duration"] for s in segs[1:])
+
+
+def _validate_texts(texts_in, total: float, errors: list[str]) -> dict:
+    """ตรวจข้อความบนจอ — ต่างจากซับตรงที่ซ้อนเวลากันได้ (เช่น จุดขายขึ้นทีละข้อแล้วค้างไว้)"""
+    texts_in = texts_in or {}
+    if isinstance(texts_in, list):
+        texts_in = {"items": texts_in}
+    if not isinstance(texts_in, dict):
+        errors.append("texts must be an object")
+        texts_in = {}
+    accent = texts_in.get("accent") or DEFAULT_ACCENT
+    if not isinstance(accent, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+        errors.append("texts.accent must be a #rrggbb colour")
+        accent = DEFAULT_ACCENT
+    items_in = texts_in.get("items") or []
+    if not isinstance(items_in, list):
+        errors.append("texts.items must be an array")
+        items_in = []
+    if len(items_in) > MAX_TEXTS:
+        errors.append(f"too many texts ({len(items_in)} > {MAX_TEXTS})")
+    items = []
+    for i, it in enumerate(items_in[:MAX_TEXTS]):
+        where = f"texts.items[{i}]"
+        if not isinstance(it, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        st, en, text = _num(it.get("start")), _num(it.get("end")), it.get("text")
+        if st is None or en is None or not isinstance(text, str):
+            errors.append(f"{where} needs numeric start/end and string text")
+            continue
+        lines = [" ".join(ln.split()) for ln in text.splitlines()]
+        lines = [ln for ln in lines if ln]
+        text = "\n".join(lines)
+        if not text:
+            errors.append(f"{where}.text is empty")
+            continue
+        if len(text) > MAX_TEXT_CHARS or len(lines) > MAX_TEXT_LINES:
+            errors.append(f"{where}.text must be at most {MAX_TEXT_CHARS} characters and {MAX_TEXT_LINES} lines")
+            continue
+        if st < 0 or st >= total:
+            errors.append(f"{where}.start must be within the video (0..{total:.2f}s)")
+            continue
+        en = min(en, total)
+        if en - st < MIN_TEXT_TIME - 0.001:
+            errors.append(f"{where} must stay on screen for at least {MIN_TEXT_TIME}s before the video ends ({total:.2f}s)")
+            continue
+        picked = {}
+        for key, allowed, default in (("style", TEXT_STYLES, "tag"), ("position", TEXT_POSITIONS, "center"),
+                                      ("animation", TEXT_ANIMATIONS, "fade")):
+            value = it.get(key) or default
+            if not isinstance(value, str) or value not in allowed:
+                errors.append(f"{where}.{key} must be one of {', '.join(allowed)}")
+                value = default
+            picked[key] = value
+        point = it.get("point")
+        if point is not None and (isinstance(point, bool) or not isinstance(point, int) or point < 1):
+            errors.append(f"{where}.point must be a selling point number (1, 2, ...) or null")
+            point = None
+        items.append({"start": round(st, 3), "end": round(en, 3), "text": text, **picked, "point": point})
+    items.sort(key=lambda t: t["start"])
+    for i, a in enumerate(items):
+        shown = sum(1 for b in items[:i + 1] if b["position"] == a["position"] and b["end"] > a["start"])
+        if shown > MAX_TEXT_STACK:
+            errors.append(f"more than {MAX_TEXT_STACK} texts at position {a['position']} at {a['start']:g}s")
+    return {"accent": accent.lower(), "items": items}
 
 
 def validate_plan(plan, clip_durations: list[float]) -> dict:
@@ -230,6 +327,8 @@ def validate_plan(plan, clip_durations: list[float]) -> dict:
     normalized["subtitles"] = {"burn": bool(subs_in.get("burn", True)), "position": position,
                                "font_size": int(font_size), "items": items}
 
+    normalized["texts"] = _validate_texts(plan.get("texts"), total, errors)
+
     music_in = plan.get("music") or {}
     if not isinstance(music_in, dict):
         errors.append("music must be an object")
@@ -275,6 +374,17 @@ SYSTEM_PROMPT = (
     "A transition overlaps both neighbours, so its duration must be shorter than both segments.\n"
     "- subtitle times are on the OUTPUT timeline (after trims and transitions), sorted, non-overlapping, "
     f"at most {MAX_SUB_CHARS} characters each, 1.2-5 seconds on screen.\n"
+    f"- texts are designed on-screen graphics, separate from subtitles: a hook at the start, product selling points, a "
+    f"product tag or call to action. Times are on the OUTPUT timeline and may overlap: to build a list, start points one "
+    f"after another at the same position and end them together (max {MAX_TEXT_STACK} at once; they stack automatically). "
+    f"Keep each one short (ideally under 25 characters per line, max {MAX_TEXT_LINES} lines) and on screen at least 1.5s. "
+    "Thai has no spaces between words, so put \\n at a word boundary where a line should break.\n"
+    "- style: hook = big headline, point = selling point on a coloured box, tag = product name or small caption. "
+    "accent is the box colour: match the product or brand if known.\n"
+    "- NEVER invent product claims, prices, ingredients or results. When selling points are listed, every text with style "
+    "point must shorten exactly one of them without changing its meaning, and set `point` to its number. When none are "
+    "listed, only use claims written in the brief. Text that the brief dictates must be kept word for word.\n"
+    "- if the brief gives no selling points and does not ask for on-screen text, leave texts.items empty.\n"
     "Respond with ONLY a JSON object (no markdown) matching this JSON Schema:\n"
 )
 
@@ -292,20 +402,43 @@ def _clip_lines(clips: list[dict]) -> str:
 
 
 def build_user_prompt(clips: list[dict], brief: str = "", target_duration: float | None = None,
-                      language: str = "th", has_music: bool = False) -> str:
+                      language: str = "th", has_music: bool = False, selling_points: list[str] | None = None) -> str:
     lang = client.LANG_NAME.get(language, language or "Thai")
     parts = [f"Source clips:\n{_clip_lines(clips)}",
              f"Total source footage: {sum(float(c['duration']) for c in clips):.2f}s",
-             f"Subtitle language: {lang}",
+             f"Subtitle and on-screen text language: {lang}",
              f"Background music track available: {'yes' if has_music else 'no (set music.enabled=false)'}"]
     if target_duration:
         parts.append(f"Target output duration: about {float(target_duration):.0f}s")
+    if selling_points:
+        parts.append("Product selling points from the user (the only claims allowed in style point texts):\n"
+                     + "\n".join(f"{n}. {s}" for n, s in enumerate(selling_points, 1)))
     parts.append(f"Editing brief from the user (may be Thai): {brief.strip() or 'Make it engaging and polished.'}")
     return "\n".join(parts)
 
 
+def split_selling_points(text: str) -> list[str]:
+    """ช่องจุดขาย: หนึ่งบรรทัดต่อหนึ่งข้อ — ตัดเลขข้อ/ขีดนำหน้าที่ผู้ใช้พิมพ์มาเอง"""
+    points = (re.sub(r"^\s*(?:[-*•]+|\d{1,2}[.)](?!\d))\s*", "", ln).strip() for ln in text.splitlines())
+    return [p for p in points if p]
+
+
+def _check_points(plan: dict, selling_points: list[str]) -> None:
+    """ข้อความจุดขายที่ AI ร่างต้องอ้างข้อที่ผู้ใช้กรอกจริง (ผู้ใช้แก้เองภายหลังไม่ถูกตรวจส่วนนี้)"""
+    errors = []
+    for i, it in enumerate(plan["texts"]["items"]):
+        if not selling_points:
+            it["point"] = None
+        elif (it["point"] or 0) > len(selling_points) or (it["style"] == "point" and not it["point"]):
+            errors.append(f"texts.items[{i}].point must be the number (1..{len(selling_points)}) of the user's selling "
+                          "point it shortens; remove the text if it does not come from that list")
+    if errors:
+        raise PlanError(errors)
+
+
 def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, target_duration: float | None = None,
-              language: str = "th", has_music: bool = False, style_block: str = "", attempts: int = 2) -> dict:
+              language: str = "th", has_music: bool = False, style_block: str = "", attempts: int = 2,
+              selling_points: list[str] | None = None) -> dict:
     """ขอแผนตัดต่อจาก LLM แล้วตรวจ — ถ้าไม่ผ่าน ส่งรายการข้อผิดพลาดกลับไปให้แก้ (สูงสุด `attempts` รอบ)
 
     clips: [{"duration": float, "description": str, "narration": str}, ...] เรียงตาม index
@@ -318,7 +451,7 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
     system = SYSTEM_PROMPT + json.dumps(PLAN_SCHEMA, separators=(",", ":"))
     if style_block.strip():
         system += "\n\nThis user's editing preferences (follow unless the brief says otherwise):\n" + style_block.strip()[:800]
-    user = build_user_prompt(clips, brief, target_duration, language, has_music)
+    user = build_user_prompt(clips, brief, target_duration, language, has_music, selling_points)
     last_err: PlanError | None = None
     for attempt in range(max(1, attempts)):
         prompt = user
@@ -328,6 +461,7 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
         raw = client._chat_json(api_key, model, system, prompt)
         try:
             plan = validate_plan(raw, durations)
+            _check_points(plan, selling_points or [])
         except PlanError as e:
             log.info("edit plan attempt %s rejected: %s", attempt + 1, e.errors)
             last_err = e

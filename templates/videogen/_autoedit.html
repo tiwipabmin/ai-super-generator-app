@@ -9,6 +9,8 @@
     <p class="muted small ae-intro">บอก AI ว่าอยากได้วิดีโอแบบไหน AI จะวางแผนตัดช่วง เรียงลำดับ ใส่ทรานซิชัน ซับไตเติล และเพลง จากคลิปที่เสร็จแล้ว ตรวจและแก้แผนได้ก่อนสั่งตัดต่อ</p>
     <div class="ae-ask">
       <textarea class="input textarea" id="aeBrief" rows="2" placeholder="เช่น ตัดให้กระชับ เปิดด้วยช็อตที่น่าสนใจที่สุด ใส่ซับภาษาไทยสั้น ๆ"></textarea>
+      <label class="muted small" for="aePoints">จุดขายของสินค้า (ไม่บังคับ) หนึ่งบรรทัดต่อหนึ่งข้อ AI จะย่อเป็นข้อความบนวิดีโอโดยใช้เฉพาะข้อที่กรอก</label>
+      <textarea class="input textarea" id="aePoints" rows="3" placeholder="เช่น&#10;ผมมีวอลลุ่มโดยไม่เหนียว&#10;พกพาง่าย ขวด 100 ml"></textarea>
       <div class="ae-ask-row">
         <label class="muted small" for="aeTarget">ความยาวเป้าหมาย (วินาที)</label>
         <input class="input sm" id="aeTarget" type="number" min="1" step="1" placeholder="ไม่กำหนด">
@@ -41,6 +43,13 @@
     </div>
     <div class="ae-rows" id="aeSubs"></div>
     <button type="button" class="btn btn-ghost sm" id="aeAddSub">+ เพิ่มซับ</button>
+
+    <h4>ข้อความบนจอ <span class="muted small">พาดหัว จุดขาย และป้ายสินค้า ข้อความที่ตำแหน่งเดียวกันและเวลาซ้อนกันจะเรียงต่อกันให้เอง</span></h4>
+    <div class="ae-inline">
+      <label class="small">สีพื้นหลังจุดขาย <input type="color" id="aeAccent"></label>
+    </div>
+    <div class="ae-rows" id="aeTexts"></div>
+    <button type="button" class="btn btn-ghost sm" id="aeAddText">+ เพิ่มข้อความ</button>
 
     <h4>เพลงประกอบ</h4>
     <div class="ae-inline">

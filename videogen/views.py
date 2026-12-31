@@ -110,6 +110,8 @@ def _autoedit_context(user, project: VideoProject, scenes: list[Scene]) -> dict:
         "has_plan": bool((project.config or {}).get("edit_plan")),
         "plans": [pl.as_dict() for pl in plans],
         "transitions": list(editplan.TRANSITIONS),
+        "text_styles": editplan.TEXT_STYLES, "text_positions": editplan.TEXT_POSITIONS,
+        "text_animations": editplan.TEXT_ANIMATIONS, "text_accent": editplan.DEFAULT_ACCENT,
     }
 
 
@@ -407,15 +409,17 @@ def api_edit_plan(request, pk):
     cfg = p.config or {}
     # ไม่จำกัดความยาวโจทย์: เพดานจริงคือ context ของโมเดลและ DATA_UPLOAD_MAX_MEMORY_SIZE
     brief, model = str(req.get("brief") or ""), _helper_model(request.user)
+    selling_points = str(req.get("selling_points") or "").strip()  # หนึ่งบรรทัดต่อหนึ่งข้อ
     try:
         plan = editplan.plan_edit(
             api_key, model, clips, brief, target_duration=target,
-            language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())))
+            language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())),
+            selling_points=editplan.split_selling_points(selling_points))
     except editplan.PlanError as e:
         return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
     except (ValueError, requests.RequestException) as e:
         return JsonResponse({"error": str(e)}, status=502)
-    draft = EditPlan.objects.create(project=p, brief=brief, target_duration=target, model=model[:200],
+    draft = EditPlan.objects.create(project=p, brief=brief, selling_points=selling_points, target_duration=target, model=model[:200],
                                     scene_ids=[c["scene_id"] for c in clips], ai_plan=plan)
     return JsonResponse({"ok": True, "plan_id": draft.pk, "plan": plan, "duration": round(editplan.timeline_duration(plan), 2),
                          "clips": [{k: c[k] for k in ("scene_id", "duration")} for c in clips]})
@@ -482,6 +486,7 @@ def api_edit_plan_apply(request, pk):
             record = source  # ร่างของ AI ที่ยังไม่เคยใช้ → บันทึกฉบับที่สั่งใช้ลงแถวเดิม
         else:  # แผนเก่าที่เปิดมาใช้ซ้ำ/แก้ต่อ หรือแผนที่เขียนเองผ่าน API → แถวใหม่ (เก็บร่างของ AI ต้นทางไว้ด้วย)
             record = EditPlan(project=p, scene_ids=scene_ids, brief=source.brief if source else "",
+                              selling_points=source.selling_points if source else "",
                               target_duration=source.target_duration if source else None,
                               model=source.model if source else "", ai_plan=source.ai_plan if source else None)
         record.status, record.final_plan, record.applied_at, record.closed_at = EditPlan.Status.APPLIED, plan, now, None

@@ -16,7 +16,7 @@ from django.urls import reverse
 
 from accounts.models import User
 
-from . import editplan, media, worker
+from . import editplan, media, textfx, worker
 from .models import EditPlan, Scene, VideoProject
 
 
@@ -169,6 +169,74 @@ class PlanEditTests(TestCase):
             editplan.plan_edit("k", "m", [])
 
 
+class OnScreenTextTests(TestCase):
+    clips = [{"duration": 6.0, "description": "bottle"}]
+
+    def _texts(self, *items, **extra):
+        return editplan.validate_plan(_plan({"clip": 0}) | {"texts": {"items": list(items), **extra}}, [6.0])["texts"]
+
+    def test_defaults_and_old_plans(self):
+        self.assertEqual(editplan.validate_plan(_plan({"clip": 0}), [6.0])["texts"],
+                         {"accent": editplan.DEFAULT_ACCENT, "items": []})
+        t = self._texts({"start": 1, "end": 99, "text": " a  b \n\n c "}, accent="#ABCDEF")
+        self.assertEqual(t["accent"], "#abcdef")
+        self.assertEqual(t["items"], [{"start": 1, "end": 6, "text": "a b\nc", "style": "tag", "position": "center",
+                                       "animation": "fade", "point": None}])
+
+    def test_rejects_bad_values(self):
+        ok = {"start": 0, "end": 2, "text": "x"}
+        for bad, msg in (({"style": "neon"}, ".style"), ({"position": ["top"]}, ".position"), ({"animation": "spin"}, ".animation"),
+                         ({"start": 7, "end": 9}, "within the video"), ({"end": 0.1}, "at least"), ({"text": "\n"}, "empty"),
+                         ({"text": "a\nb\nc\nd"}, "lines"), ({"point": 0}, ".point")):
+            with self.assertRaises(editplan.PlanError) as cm:
+                self._texts({**ok, **bad})
+            self.assertIn(msg, cm.exception.errors[0])
+        with self.assertRaises(editplan.PlanError):
+            self._texts(ok, accent="red")
+        with self.assertRaises(editplan.PlanError):
+            self._texts(*[ok] * (editplan.MAX_TEXT_STACK + 1))
+
+    def test_split_selling_points(self):
+        self.assertEqual(editplan.split_selling_points("1. ไม่เหนียว\n\n- พกง่าย\n• 100 ml\n1.5 ลิตร"),
+                         ["ไม่เหนียว", "พกง่าย", "100 ml", "1.5 ลิตร"])
+
+    @mock.patch("videogen.editplan.client._chat_json")
+    def test_ai_points_must_cite_the_users_list(self, chat):
+        def plan(point):
+            return _plan({"clip": 0}) | {"texts": {"items": [{"start": 0, "end": 2, "text": "x", "style": "point", "point": point}]}}
+        chat.side_effect = [plan(None), plan(3), plan(2)]
+        got = editplan.plan_edit("k", "m", self.clips, attempts=3, selling_points=["ไม่เหนียว", "พกง่าย"])
+        self.assertEqual(got["texts"]["items"][0]["point"], 2)
+        self.assertIn("2. พกง่าย", chat.call_args_list[0].args[3])
+        self.assertIn("texts.items[0].point", chat.call_args_list[1].args[3])
+
+    def test_ass_escapes_user_text(self):
+        t = self._texts({"start": 0, "end": 2, "text": r"{\fs900}a\Nb", "animation": "none"})
+        line = textfx.build_ass(t, 1080, 1920).strip().splitlines()[-1]
+        self.assertTrue(line.endswith("\\{\\\u2060fs900\\}a\\\u2060Nb"), line)
+
+    def test_long_thai_text_shrinks_and_stack_does_not_overlap(self):
+        _, normal = textfx.fit("สั้น", 100, 900)
+        lines, small = textfx.fit("ข้อความภาษาไทยยาวมากไม่มีช่องว่างเลย", 100, 900)
+        self.assertEqual(normal, 100)
+        self.assertEqual(len(lines), 1)
+        self.assertLessEqual(textfx._width(lines[0]) * small * textfx.CHAR_W, 910)
+        self.assertEqual(textfx.fit("aaaaaaaaaaaa bbbbbbbbbbbb", 100, 900)[0], ["aaaaaaaaaaaa", "bbbbbbbbbbbb"])
+        for rows in (["top"] * 3, ["bottom"] * 3, ["center"] * 4, ["center", "center-left", "center", "bottom"]):
+            items = [{"position": row, "start": i, "end": 6, "h": 100} for i, row in enumerate(rows)]
+            textfx._place(items, 1600, 900)
+            self.assertTrue(all(0 <= i["y"] <= 800 for i in items), items)
+            ys = sorted(i["y"] for i in items)
+            self.assertTrue(all(b - a >= 100 for a, b in zip(ys, ys[1:])), ys)
+
+    def test_crowded_moment_does_not_move_texts_shown_at_other_times(self):
+        hook = {"position": "top", "start": 0, "end": 3, "h": 200}
+        crowd = [{"position": "center", "start": 3, "end": 6, "h": 180} for _ in range(4)]
+        textfx._place([hook, *crowd], 1600, 900)
+        self.assertEqual(hook["y"], textfx.ANCHOR_WIDE["top"] * 900)
+        self.assertLessEqual(max(i["y"] + i["h"] for i in crowd), 900)
+
+
 def _have_ffmpeg() -> bool:
     try:
         media.ffmpeg_exe()
@@ -227,6 +295,21 @@ class RenderPlanTests(TestCase):
         self.assertAlmostEqual(info["duration"], expected, delta=0.15)
         self.assertEqual((info["width"], info["height"]), (320, 240))  # ใช้ขนาดของคลิปแรกในแผน
         self.assertTrue(info["has_audio"])
+
+    def test_on_screen_text_is_burned_in(self):
+        def frame(plan):
+            _, info, out = self._render(plan)
+            self.assertAlmostEqual(info["duration"], 3.0, delta=0.15)
+            r = subprocess.run([media.ffmpeg_exe(), "-v", "error", "-ss", "1.5", "-i", out, "-frames:v", "1", "-f", "rawvideo",
+                                "-pix_fmt", "rgb24", "-"], capture_output=True, check=True)
+            return r.stdout
+        base = _plan({"clip": 0})
+        self.assertNotEqual(frame(base), b"")
+        for anim in editplan.TEXT_ANIMATIONS:
+            px = frame(base | {"texts": {"accent": "#0000ff", "items": [
+                {"start": 0.2, "end": 2.8, "text": "ไม่เหนียว", "style": "point", "animation": anim}]}})
+            blue = sum(1 for i in range(0, len(px), 3) if px[i + 2] > 180 and px[i] < 80)
+            self.assertGreater(blue, 500, anim)  # พื้นหลังจุดขายสีน้ำเงินบนคลิปสีแดง
 
     def test_soft_subtitles_track(self):
         _, _, out = self._render(_plan({"clip": 0}, subs=[{"start": 0, "end": 1, "text": "soft"}]) |
@@ -289,6 +372,14 @@ class AutoEditApiTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertIn(brief, chat.call_args.args[3])
         self.assertEqual(EditPlan.objects.get(pk=r.json()["plan_id"]).brief, brief)
+
+    @mock.patch("videogen.editplan.client._chat_json", return_value={"segments": [{"clip": 0}]})
+    def test_selling_points_reach_ai_and_history(self, chat):
+        r = self._post("videogen:api_edit_plan", {"selling_points": "- ไม่เหนียว\n- พกง่าย"})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("1. ไม่เหนียว\n2. พกง่าย", chat.call_args.args[3])
+        draft = EditPlan.objects.get(pk=r.json()["plan_id"])
+        self.assertEqual(draft.as_dict()["selling_points"], "- ไม่เหนียว\n- พกง่าย")
 
     def test_brief_field_has_no_maxlength(self):
         html = self.client.get(reverse("videogen:project", args=[self.project.pk])).content.decode()
