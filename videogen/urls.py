@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import clips, sfx, stt, views
+from . import clips, history, sfx, stt, views
 
 app_name = "videogen"
 
@@ -34,6 +34,9 @@ urlpatterns = [
     path("api/projects/<int:pk>/clips/order/", clips.api_clips_order, name="api_clips_order"),
     path("api/projects/<int:pk>/merge/", clips.api_merge, name="api_merge"),
     path("api/clips/<int:pk>/delete/", clips.api_clip_delete, name="api_clip_delete"),
+    # ประวัติวิดีโอที่ตัดต่อเสร็จ
+    path("history/", history.history_page, name="history"),
+    path("api/renders/<int:pk>/delete/", history.api_render_delete, name="api_render_delete"),
     # เสียงเอฟเฟกต์ของผู้ใช้ (ใช้ในการตัดต่อด้วย AI)
     path("api/sfx/upload/", sfx.api_upload, name="api_sfx_upload"),
     path("api/sfx/<int:pk>/delete/", sfx.api_delete, name="api_sfx_delete"),

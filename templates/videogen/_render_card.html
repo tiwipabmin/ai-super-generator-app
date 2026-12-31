@@ -1,0 +1,22 @@
+<article class="vh-card" data-render="{{ r.pk }}" data-src="{% url 'videogen:file' 'render' r.pk %}" data-title="{{ r.project.title }} · v{{ r.version }}">
+  <button type="button" class="vh-thumb" data-act="play" aria-label="เล่น {{ r.project.title }} เวอร์ชัน {{ r.version }}">
+    {% if r.poster %}<img src="{% url 'videogen:file' 'poster' r.pk %}" alt="" loading="lazy">{% else %}<video src="{% url 'videogen:file' 'render' r.pk %}#t=0.5" preload="metadata" muted playsinline tabindex="-1"></video>{% endif %}
+    <span class="vh-play"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+    <span class="vh-dur" {% if not r.duration_label %}hidden{% endif %}>{{ r.duration_label }}</span>
+  </button>
+  <div class="vh-body">
+    {% if not in_project %}<a class="vh-title" href="{% url 'videogen:project' r.project_id %}" title="{{ r.project.title }}">{{ r.project.title }}</a>{% endif %}
+    <div class="vh-tags">
+      <span class="pill sm">v{{ r.version }}</span>
+      <span class="pill sm vh-{{ r.kind }}">{{ r.get_kind_display }}</span>
+      {% if r.is_current %}<span class="status-pill sm st-completed">ใช้อยู่</span>{% endif %}
+    </div>
+    <div class="muted small">{{ r.created_at|date:"j M Y H:i" }}{% if r.size %} · {{ r.size|filesizeformat }}{% endif %}{% if r.width and r.height %} · {{ r.width }}×{{ r.height }}{% endif %}</div>
+    {% if r.edit_plan.brief %}<p class="vh-brief small" title="{{ r.edit_plan.brief|truncatechars:400 }}">โจทย์: {{ r.edit_plan.brief|truncatechars:160 }}</p>{% endif %}
+    <div class="vh-actions">
+      <a class="btn btn-ghost sm" href="{% url 'videogen:file' 'render' r.pk %}?download=1">ดาวน์โหลด</a>
+      {% if not in_project %}<a class="btn btn-ghost sm" href="{% url 'videogen:project' r.project_id %}">เปิดงาน</a>{% endif %}
+      {% if not r.is_current %}<button type="button" class="btn btn-ghost sm danger-text" data-act="delete" data-url="{% url 'videogen:api_render_delete' r.pk %}">ลบ</button>{% endif %}
+    </div>
+  </div>
+</article>

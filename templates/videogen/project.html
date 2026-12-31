@@ -97,6 +97,17 @@
     </aside>
   </div>
 
+  {% if renders %}
+  <section class="vh-section" id="vpRenders">
+    <div class="vp-section-row">
+      <h2 class="vp-section">วิดีโอที่ตัดต่อเสร็จ <span class="muted small">{{ renders|length }} เวอร์ชัน</span></h2>
+      <a class="small" href="{% url 'videogen:history' %}">ดูประวัติทุกงาน →</a>
+    </div>
+    <div class="vh-grid compact">{% for r in renders %}{% include "videogen/_render_card.html" with in_project=True %}{% endfor %}</div>
+  </section>
+  {% include "videogen/_render_player.html" %}
+  {% endif %}
+
   {% include "videogen/_autoedit.html" %}
 
   <div class="vp-section-row">
@@ -225,4 +236,5 @@
 <script src="{% static 'js/videos.js' %}"></script>
 <script src="{% static 'js/clips.js' %}"></script>
 <script src="{% static 'js/autoedit.js' %}"></script>
+{% if renders %}<script src="{% static 'js/renders.js' %}"></script>{% endif %}
 {% endblock %}

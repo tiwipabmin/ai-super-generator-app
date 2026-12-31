@@ -15,10 +15,11 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.files.base import ContentFile, File
 from django.db import close_old_connections
+from django.db.models import Max
 from django.utils import timezone
 
 from . import client, editplan, media, sfx
-from .models import Scene, VideoProject
+from .models import RenderedVideo, Scene, VideoProject
 
 log = logging.getLogger("videogen.worker")
 
@@ -161,12 +162,12 @@ def _poll_scene(project: VideoProject, scene: Scene, api_key: str):
 # ---------------------------------------------------------------------------
 # project steps
 # ---------------------------------------------------------------------------
-def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict) -> str:
+def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict) -> tuple[str, bool]:
     """มีแผน Auto-edit ที่ผู้ใช้สั่ง → ทำตามแผน, ไม่มี/แผนใช้ไม่ได้กับคลิปชุดนี้ → ต่อคลิปแบบเดิม
 
     แผนอ้างคลิปตาม id ฉากใน edit_plan_scenes (ลำดับตอนสั่งใช้แผน) ไม่ใช่ลำดับปัจจุบัน
     — การสลับลำดับ/เพิ่มคลิปถูกถามผู้ใช้ก่อนแล้วใน clips.api_merge
-    คืนข้อความเตือนเมื่อต้องทิ้งแผน ("" = ไม่มี) เพื่อแสดงให้ผู้ใช้เห็น
+    คืน (ข้อความเตือนให้ผู้ใช้เห็น ("" = ไม่มี), ใช้แผนตัดต่อจริงหรือไม่)
     """
     plan = cfg.get("edit_plan")
     warning = ""
@@ -184,12 +185,38 @@ def _render_final(done: list[Scene], out: str, music_path: str | None, cfg: dict
             else:
                 sounds, missing = sfx.sound_paths(plan, done[0].project.user_id)
                 media.render_plan(plan, paths, out, music_path, infos=infos, sounds=sounds)
-                return "เสียงเอฟเฟกต์บางเสียงในแผนตัดต่อถูกลบไปแล้ว วิดีโอจึงไม่มีเสียงนั้น" if missing else ""
+                return ("เสียงเอฟเฟกต์บางเสียงในแผนตัดต่อถูกลบไปแล้ว วิดีโอจึงไม่มีเสียงนั้น" if missing else ""), True
         else:
             log.warning("edit plan refers to scenes that are no longer completed, falling back to plain stitch")
             warning = "คลิปบางคลิปในแผนตัดต่อ AI ไม่มีแล้วหรือยังไม่เสร็จ จึงรวมแบบต่อคลิปตามลำดับแทน — ให้ AI วางแผนใหม่ได้"
     media.stitch([s.file.path for s in done], out, music_path, float(cfg.get("music_volume", 0.25)))
-    return warning
+    return warning, False
+
+
+def _record_render(project: VideoProject, used_plan: bool) -> None:
+    """เพิ่มวิดีโอที่เพิ่ง render (project.final_file) ลงประวัติ — ข้อมูลประกอบอ่านไม่ได้ก็ยังบันทึกแถวไว้"""
+    path = project.final_file.path
+    info = {}
+    try:
+        info = media.probe(path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("probe of rendered video failed: %s", e)
+    plan_id = (project.config or {}).get("edit_plan_id") if used_plan else None
+    render = RenderedVideo(
+        project=project, version=(project.renders.aggregate(m=Max("version"))["m"] or 0) + 1,
+        kind=RenderedVideo.Kind.AI_EDIT if used_plan else RenderedVideo.Kind.MERGE,
+        edit_plan=project.edit_plans.filter(pk=plan_id).first() if plan_id else None,
+        file=project.final_file.name, size=os.path.getsize(path),
+        duration=info.get("duration"), width=info.get("width"), height=info.get("height"))
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "poster.jpg")
+            if media.poster(path, out, min(1.0, (render.duration or 0) / 3)):
+                with open(out, "rb") as fh:
+                    render.poster.save("poster.jpg", File(fh), save=False)
+    except Exception as e:  # noqa: BLE001 — ไม่มีภาพตัวอย่าง หน้าเว็บใช้เฟรมจากวิดีโอแทน
+        log.warning("poster of rendered video failed: %s", e)
+    render.save()
 
 
 def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
@@ -233,16 +260,16 @@ def _finalize(project: VideoProject, scenes: list[Scene], api_key: str):
         try:
             with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
                 out = tmp.name
-            warning = _render_final(done, out, music_path, cfg)
+            warning, used_plan = _render_final(done, out, music_path, cfg)
             if warning:
                 project.error = (project.error + "\n" if project.error else "") + warning
             with open(out, "rb") as fh:
-                if project.final_file:
-                    project.final_file.delete(save=False)
+                # ไฟล์รอบก่อนไม่ถูกลบ — ยังอยู่ในประวัติ (RenderedVideo), storage ตั้งชื่อไฟล์ใหม่ไม่ให้ซ้ำเอง
                 project.final_file.save("final.mp4", File(fh), save=False)
             os.unlink(out)
             cfg.pop("final_stale", None)
             project.config = cfg
+            _record_render(project, used_plan)
         except Exception as e:  # noqa: BLE001
             log.exception("stitch failed")
             project.error = (project.error + "\n" if project.error else "") + str(e)

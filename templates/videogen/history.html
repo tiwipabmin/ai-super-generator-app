@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}ประวัติวิดีโอ · Video Generator · AI Super Generator App{% endblock %}
+{% block body_class %}video-page{% endblock %}
+
+{% block new_button %}
+<a href="{% url 'videogen:index' %}" class="btn btn-primary btn-block new-chat">
+  <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>สร้างวิดีโอใหม่
+</a>
+{% endblock %}
+
+{% block sidebar_extra %}{% include "videogen/_sidebar.html" %}{% endblock %}
+
+{% block main %}
+<header class="page-head">
+  <button class="icon-btn only-mobile" data-open-sidebar aria-label="เมนู"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+  <div>
+    <h1>ประวัติวิดีโอที่ตัดต่อเสร็จ</h1>
+    <p class="muted">เก็บทุกเวอร์ชันที่ตัดต่อหรือรวมคลิปเสร็จ · {{ total }} วิดีโอ{% if total_size %} · ใช้พื้นที่ {{ total_size|filesizeformat }}{% endif %}</p>
+  </div>
+</header>
+
+<div class="page-body">
+  <form class="gallery-tools" method="get">
+    <div class="search grow">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input type="text" name="q" value="{{ q }}" placeholder="ค้นหาจากชื่องานหรือโจทย์ตัดต่อ…" aria-label="ค้นหา">
+    </div>
+    <select name="kind" class="input select" aria-label="ประเภท" onchange="this.form.submit()">
+      <option value="">ทุกประเภท</option>
+      {% for value, label in kinds %}<option value="{{ value }}" {% if value == kind %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary">ค้นหา</button>
+    {% if q or kind %}<a href="{% url 'videogen:history' %}" class="btn btn-ghost">ล้าง</a>{% endif %}
+  </form>
+
+  {% if page.object_list %}
+  <div class="vh-grid">{% for r in page.object_list %}{% include "videogen/_render_card.html" %}{% endfor %}</div>
+  {% if page.has_other_pages %}
+  <nav class="pager">
+    {% if page.has_previous %}<a class="btn btn-ghost sm" href="?page={{ page.previous_page_number }}&q={{ q|urlencode }}&kind={{ kind }}">← ก่อนหน้า</a>{% endif %}
+    <span class="muted small">หน้า {{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="btn btn-ghost sm" href="?page={{ page.next_page_number }}&q={{ q|urlencode }}&kind={{ kind }}">ถัดไป →</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <div class="ig-empty">
+    <h2>{% if q or kind %}ไม่พบวิดีโอที่ค้นหา{% else %}ยังไม่มีวิดีโอที่ตัดต่อเสร็จ{% endif %}</h2>
+    <p class="muted">{% if q or kind %}ลองเปลี่ยนคำค้นหรือประเภท{% else %}<a href="{% url 'videogen:upload' %}">อัปโหลดคลิป</a> หรือ <a href="{% url 'videogen:index' %}">สร้างวิดีโอ</a> แล้วรวมคลิปหรือตัดต่อด้วย AI วิดีโอที่เสร็จจะมาอยู่ที่นี่{% endif %}</p>
+  </div>
+  {% endif %}
+</div>
+{% include "videogen/_render_player.html" %}
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/renders.js' %}"></script>{% endblock %}

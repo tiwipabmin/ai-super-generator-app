@@ -1,0 +1,8 @@
+<dialog class="vh-player" id="vhPlayer" data-csrf="{{ csrf_token }}" aria-labelledby="vhPlayerTitle">
+  <div class="vh-player-head">
+    <b id="vhPlayerTitle"></b>
+    <a class="btn btn-secondary sm" id="vhPlayerDownload">ดาวน์โหลด</a>
+    <button type="button" class="icon-btn" id="vhPlayerClose" aria-label="ปิด"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <video controls playsinline></video>
+</dialog>
