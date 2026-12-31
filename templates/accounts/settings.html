@@ -62,6 +62,11 @@
   </section>
 
   <section class="card">
+    <div class="card-head"><div><h2>วิดีโอ</h2><p class="muted small">ใช้ในการตัดต่อด้วย AI (Pro / Admin) เปลี่ยนเฉพาะงานได้ในหน้างาน</p></div></div>
+    {% with field=settings_form.stt_method %}{% include "accounts/_field.html" %}{% endwith %}
+  </section>
+
+  <section class="card">
     <div class="card-head"><div><h2>บัญชี</h2><p class="muted small">@{{ user.username }} · สมัครเมื่อ {{ user.date_joined|date:"j M Y" }}</p></div>
       <span class="role-badge role-{{ user.role }} lg">{{ user.get_role_display }}</span></div>
     <ul class="perm-list">

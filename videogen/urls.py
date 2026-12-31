@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import clips, sfx, views
+from . import clips, sfx, stt, views
 
 app_name = "videogen"
 
@@ -37,5 +37,8 @@ urlpatterns = [
     # เสียงเอฟเฟกต์ของผู้ใช้ (ใช้ในการตัดต่อด้วย AI)
     path("api/sfx/upload/", sfx.api_upload, name="api_sfx_upload"),
     path("api/sfx/<int:pk>/delete/", sfx.api_delete, name="api_sfx_delete"),
+    # ถอดเสียงพูดเป็นซับ
+    path("api/scenes/<int:pk>/transcribe/", stt.api_transcribe, name="api_transcribe"),
+    path("api/projects/<int:pk>/speech-subtitles/", stt.api_speech_subtitles, name="api_speech_subtitles"),
     path("zip/<int:pk>/", views.download_zip, name="zip"),
 ]

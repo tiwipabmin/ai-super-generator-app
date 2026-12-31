@@ -184,6 +184,10 @@ SFX_UPLOAD_EXTS = (".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac")  # เสี
 SFX_UPLOAD_MAX_MB = 5             # ขนาดสูงสุดต่อไฟล์
 SFX_MAX_SECONDS = 15              # ความยาวสูงสุดต่อเสียง
 SFX_MAX_PER_USER = 50
+# ถอดเสียงพูดเป็นซับ (ผ่าน OpenRouter) — โมเดลต้องคืนเวลาของคำ (verbose_json) ได้
+STT_ACCURATE_MODEL = os.environ.get("STT_ACCURATE_MODEL", "elevenlabs/scribe-v3")
+STT_ECONOMY_MODEL = os.environ.get("STT_ECONOMY_MODEL", "openai/whisper-large-v3")
+STT_MAX_CLIP_SECONDS = 30 * 60    # ความยาวสูงสุดต่อคลิปที่ถอดเสียงได้
 FFMPEG_BINARY = os.environ.get("FFMPEG_BINARY", "")  # เว้นว่าง = ใช้ ffmpeg จาก imageio-ffmpeg หรือ PATH
 # ฟอนต์ซับไตเติล (Auto-edit) — ต้องมีตัวอักษรไทย; Windows มี Tahoma, Linux ลอง "Noto Sans Thai"
 VIDEO_SUBTITLE_FONT = os.environ.get("VIDEO_SUBTITLE_FONT", "Tahoma" if os.name == "nt" else "")

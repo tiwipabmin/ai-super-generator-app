@@ -18,7 +18,7 @@ from django.views.decorators.http import require_GET, require_POST
 from chat import openrouter
 from chat.views import _fallback_free_model
 
-from . import client, editplan, media, sfx
+from . import client, editplan, media, sfx, stt
 from .models import EditPlan, PostCaption, Scene, SceneVersion, SoundEffect, VideoProject, close_applied_plans
 from .worker import compose_prompt
 
@@ -105,6 +105,7 @@ def _autoedit_context(user, project: VideoProject, scenes: list[Scene]) -> dict:
         "allowed": user.can_use_paid_models,
         "has_api_key": user.profile.has_api_key,
         "clips": [{"scene_id": s.pk, "duration": float(s.duration),
+                   "transcribe_url": reverse("videogen:api_transcribe", args=[s.pk]),
                    "label": f"{'คลิป' if s.is_upload else 'ฉาก'} {s.index + 1}"} for s in done],
         "applied_id": (project.config or {}).get("edit_plan_id") if (project.config or {}).get("edit_plan") else None,
         "has_plan": bool((project.config or {}).get("edit_plan")),
@@ -113,6 +114,10 @@ def _autoedit_context(user, project: VideoProject, scenes: list[Scene]) -> dict:
         "text_styles": editplan.TEXT_STYLES, "text_positions": editplan.TEXT_POSITIONS,
         "text_animations": editplan.TEXT_ANIMATIONS, "text_accent": editplan.DEFAULT_ACCENT,
         "sounds": sfx.sound_list(user),
+        "stt_methods": {k: {"label": m["label"], "hint": m["hint"], "usd_per_second": m["usd_per_second"]}
+                        for k, m in stt.METHODS.items()},
+        "stt_languages": stt.LANGUAGES,
+        "stt_method": user.profile.stt_method if user.profile.stt_method in stt.METHODS else stt.DEFAULT_METHOD,
     }
 
 
@@ -400,7 +405,7 @@ def api_edit_plan(request, pk):
     if not api_key:
         return _bad("ยังไม่ได้ตั้งค่า OpenRouter API Key")
     try:
-        _, clips = _edit_sources(p)
+        done, clips = _edit_sources(p)
     except media.FFmpegMissing as e:
         return _bad(str(e), 500)
     if not clips:
@@ -414,12 +419,25 @@ def api_edit_plan(request, pk):
     # ไม่จำกัดความยาวโจทย์: เพดานจริงคือ context ของโมเดลและ DATA_UPLOAD_MAX_MEMORY_SIZE
     brief, model = str(req.get("brief") or ""), _helper_model(request.user)
     selling_points = str(req.get("selling_points") or "").strip()  # หนึ่งบรรทัดต่อหนึ่งข้อ
+    speech = None
+    if req.get("speech"):  # {"method", "language"} — หน้าเว็บเรียก api_transcribe ครบทุกคลิปก่อนแล้ว
+        try:
+            transcripts = stt.cached(done, *stt.parse_options(req["speech"] if isinstance(req["speech"], dict) else {}))
+        except stt.SttError as e:
+            return _bad(str(e))
+        if len(transcripts) < len(done):
+            return _bad("ยังถอดเสียงไม่ครบทุกคลิป")
+        for s, c in zip(done, clips):
+            c["speech"] = stt.speech_text(transcripts[s.pk].units)
+        if any(c["speech"] for c in clips):  # ไม่มีเสียงพูดเลย → ให้ AI เขียนซับตามโจทย์ตามปกติ
+            def speech(plan):
+                return stt.speech_subtitles(plan, done, transcripts)
     try:
         plan = editplan.plan_edit(
             api_key, model, clips, brief, target_duration=target,
             language=cfg.get("language", "th"), has_music=bool(p.music_file or (cfg.get("music") and p.music_prompt.strip())),
             selling_points=editplan.split_selling_points(selling_points),
-            user_sounds={s.ref: s.name for s in request.user.sound_effects.all()})
+            user_sounds={s.ref: s.name for s in request.user.sound_effects.all()}, speech_subtitles=speech)
     except editplan.PlanError as e:
         return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
     except (ValueError, requests.RequestException) as e:
