@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -280,6 +281,18 @@ class AutoEditApiTests(TestCase):
         self.assertEqual([c["scene_id"] for c in data["clips"]], [s.pk for s in self.scenes])
         self.project.refresh_from_db()
         self.assertNotIn("edit_plan", self.project.config)
+
+    @mock.patch("videogen.editplan.client._chat_json", return_value={"segments": [{"clip": 0}]})
+    def test_long_brief_reaches_ai_and_history_untruncated(self, chat):
+        brief = "ใส่ซับภาษาไทย\n" * 4000 + "จบด้วยโลโก้"
+        r = self._post("videogen:api_edit_plan", {"brief": brief})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn(brief, chat.call_args.args[3])
+        self.assertEqual(EditPlan.objects.get(pk=r.json()["plan_id"]).brief, brief)
+
+    def test_brief_field_has_no_maxlength(self):
+        html = self.client.get(reverse("videogen:project", args=[self.project.pk])).content.decode()
+        self.assertNotIn("maxlength", re.search(r'<textarea[^>]*id="aeBrief"[^>]*>', html).group(0))
 
     @mock.patch("videogen.editplan.client._chat_json", return_value={"segments": [{"clip": 5}]})
     def test_edit_plan_reports_validator_problems(self, chat):
