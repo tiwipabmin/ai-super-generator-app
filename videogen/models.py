@@ -2,6 +2,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+from django.utils import timezone as dj_timezone
 
 
 UPLOAD_MODEL = "upload"  # ค่า VideoProject.model ของงานที่สร้างจากคลิปอัปโหลดล้วน (ไม่เรียก AI)
@@ -238,6 +239,51 @@ def close_applied_plans(project: VideoProject, status: str) -> None:
     """ปิดแผนที่ใช้อยู่ของงาน (ถูกแทนที่ด้วยแผนใหม่ หรือยกเลิกกลับไปต่อคลิปแบบเดิม)"""
     from django.utils import timezone
     project.edit_plans.filter(status=EditPlan.Status.APPLIED).update(status=status, closed_at=timezone.now())
+
+
+class RenderedVideo(models.Model):
+    """ประวัติวิดีโอที่ตัดต่อ/รวมคลิปเสร็จ — worker เพิ่มหนึ่งแถวทุกครั้งที่ render สำเร็จ และไม่ลบไฟล์ของรอบก่อน
+    project.final_file ชี้ไฟล์เดียวกับเวอร์ชันที่ใช้อยู่ (ไม่ได้คัดลอกไฟล์ซ้ำ)"""
+
+    class Kind(models.TextChoices):
+        AI_EDIT = "ai_edit", "ตัดต่อด้วย AI"
+        MERGE = "merge", "รวมคลิป"
+
+    project = models.ForeignKey(VideoProject, on_delete=models.CASCADE, related_name="renders")
+    version = models.PositiveIntegerField(default=1)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.MERGE)
+    edit_plan = models.ForeignKey(EditPlan, on_delete=models.SET_NULL, null=True, blank=True, related_name="renders")
+    file = models.FileField(upload_to=project_upload_to)
+    poster = models.FileField(upload_to=project_upload_to, blank=True)
+    duration = models.FloatField(null=True, blank=True)  # วินาที, null = ไม่ทราบ (วิดีโอที่มีก่อนระบบประวัติ)
+    width = models.PositiveIntegerField(null=True, blank=True)
+    height = models.PositiveIntegerField(null=True, blank=True)
+    size = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(default=dj_timezone.now)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.project_id} render v{self.version}"
+
+    @property
+    def is_current(self) -> bool:
+        return bool(self.project.final_file) and self.file.name == self.project.final_file.name
+
+    @property
+    def duration_label(self) -> str:
+        if not self.duration:
+            return ""
+        m, s = divmod(max(1, round(self.duration)), 60)
+        return f"{m}:{s:02d}"
+
+
+@receiver(post_delete, sender=RenderedVideo)
+def _delete_render_files(sender, instance, **kwargs):
+    for f in (instance.file, instance.poster):
+        if f:
+            f.delete(save=False)
 
 
 def sfx_upload_to(instance, filename):

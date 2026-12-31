@@ -440,12 +440,12 @@ class AutoEditApiTests(TestCase):
         self.assertEqual(self._post("videogen:api_edit_plan_apply", {"plan": plan}).status_code, 200)
         self.project.refresh_from_db()
         with mock.patch("videogen.media.render_plan") as render:
-            self.assertEqual(worker._render_final(self.scenes, "out.mp4", None, self.project.config), "")
+            self.assertEqual(worker._render_final(self.scenes, "out.mp4", None, self.project.config), ("", True))
             self.assertEqual(render.call_args.kwargs["sounds"], {mine.ref: mine.file.path})
             path = mine.file.path
             mine.delete()
             self.assertFalse(os.path.exists(path))
-            self.assertIn("ถูกลบ", worker._render_final(self.scenes, "out.mp4", None, self.project.config))
+            self.assertIn("ถูกลบ", worker._render_final(self.scenes, "out.mp4", None, self.project.config)[0])
 
     def test_brief_field_has_no_maxlength(self):
         html = self.client.get(reverse("videogen:project", args=[self.project.pk])).content.decode()

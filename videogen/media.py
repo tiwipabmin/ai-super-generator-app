@@ -61,6 +61,13 @@ def last_frame(video_path: str, out_path: str) -> None:
             raise RuntimeError("ดึงเฟรมสุดท้ายไม่สำเร็จ: " + p.stderr.decode("utf-8", "replace")[-400:])
 
 
+def poster(video_path: str, out_path: str, at: float = 0.0) -> bool:
+    """ภาพตัวอย่าง (jpg กว้างไม่เกิน 640px) ของวิดีโอ ณ วินาทีที่ at — คืน False เมื่อทำไม่ได้"""
+    p = _run(["-y", "-ss", f"{max(0.0, at):.2f}", "-i", video_path, "-frames:v", "1",
+              "-vf", "scale='min(640,iw)':-2", "-q:v", "4", out_path], timeout=60)
+    return p.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0
+
+
 def stitch(scene_paths: list[str], out_path: str, music_path: str | None = None, music_volume: float = 0.25, fps: int = 24) -> None:
     """ต่อทุกคลิปเต็มความยาวแบบ cut + เพลงประกอบ (= แผนตัดต่อพื้นฐาน)"""
     from .editplan import default_plan

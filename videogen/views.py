@@ -19,7 +19,7 @@ from chat import openrouter
 from chat.views import _fallback_free_model
 
 from . import client, editplan, media, sfx, stt
-from .models import EditPlan, PostCaption, Scene, SceneVersion, SoundEffect, VideoProject, close_applied_plans
+from .models import EditPlan, PostCaption, RenderedVideo, Scene, SceneVersion, SoundEffect, VideoProject, close_applied_plans
 from .worker import compose_prompt
 
 logger = logging.getLogger(__name__)
@@ -86,6 +86,7 @@ def project_detail(request, pk):
     return render(request, "videogen/project.html", {
         "project": project,
         "scenes": scenes,
+        "renders": project.renders.select_related("project", "edit_plan"),
         "has_uploads": any(s.is_upload for s in scenes),
         "upload_exts": ",".join(settings.VIDEO_UPLOAD_EXTS),
         "upload_max_files": settings.VIDEO_UPLOAD_MAX_FILES,
@@ -168,6 +169,12 @@ def file_view(request, kind, pk):
     elif kind == "version":
         obj = get_object_or_404(SceneVersion, pk=pk, scene__project__user=request.user)
         f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.scene.project.title)}-scene{obj.scene.index + 1:02d}-v{obj.version}.mp4"
+    elif kind in ("render", "poster"):
+        obj = get_object_or_404(RenderedVideo, pk=pk, project__user=request.user)
+        if kind == "render":
+            f, ctype, name = obj.file, "video/mp4", f"{_slug(obj.project.title)}-full-v{obj.version}.mp4"
+        else:
+            f, ctype, name = obj.poster, "image/jpeg", None
     elif kind == "sfx":
         obj = get_object_or_404(SoundEffect, pk=pk, user=request.user)
         f, ctype, name = obj.file, "audio/wav", f"{_slug(obj.name)}.wav"
@@ -478,7 +485,7 @@ def api_edit_plan_apply(request, pk):
         cfg.pop("edit_plan_id", None)
         close_applied_plans(p, EditPlan.Status.CLEARED)
         if p.mode == VideoProject.Mode.SINGLE and p.final_file:
-            p.final_file.delete(save=False)  # คลิปเดี่ยวไม่มีไฟล์รวม — ลบผลตัดต่อเก่าทิ้ง
+            p.final_file = ""  # คลิปเดี่ยวไม่มีไฟล์รวม — กลับไปแสดงคลิปเดิม (ผลตัดต่อเก่ายังอยู่ในประวัติ)
     else:
         denied = _edit_plan_forbidden(request.user)  # {"clear": true} ยังทำได้ทุกบัญชี
         if denied:

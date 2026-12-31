@@ -4691,3 +4691,151 @@ textarea.input.sm.ae-text {
   color: var(--accent);
   background: var(--accent-soft);
 }
+
+/* ---------- ประวัติวิดีโอที่ตัดต่อเสร็จ ---------- */
+.vh-section {
+  margin-bottom: 18px;
+}
+.vh-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+.vh-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  max-height: 640px;
+  overflow-y: auto;
+}
+.vh-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.vh-thumb {
+  position: relative;
+  flex: none;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 0;
+  background: #050608;
+  cursor: pointer;
+}
+.vh-thumb img,
+.vh-thumb video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.vh-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(8, 10, 14, 0.72);
+  color: #fff;
+  transition: background 0.15s;
+}
+.vh-play svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+  stroke: none;
+}
+.vh-thumb:hover .vh-play,
+.vh-thumb:focus-visible .vh-play {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.vh-dur {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: rgba(8, 10, 14, 0.8);
+  color: #fff;
+  font-size: 12px;
+}
+.vh-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  min-width: 0;
+}
+.vh-title {
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vh-tags,
+.vh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.vh-actions {
+  margin-top: auto;
+}
+.pill.vh-ai_edit {
+  color: var(--violet);
+}
+.vh-brief {
+  margin: 0;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vh-player {
+  width: fit-content;
+  min-width: min(480px, calc(100vw - 24px));
+  max-width: min(1100px, calc(100vw - 24px));
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  border-radius: 18px;
+  overflow: hidden;
+}
+.vh-player::backdrop {
+  background: rgba(4, 6, 10, 0.76);
+}
+.vh-player-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.vh-player-head b {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vh-player video {
+  display: block;
+  max-width: 100%;
+  max-height: 80vh;
+  margin: 0 auto;
+  background: #000;
+}
