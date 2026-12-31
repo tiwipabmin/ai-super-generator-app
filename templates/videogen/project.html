@@ -216,6 +216,7 @@
     mergeUrl: "{% url 'videogen:api_merge' project.pk %}",
     clipDeleteBase: "{% url 'videogen:index' %}api/clips/",
     maxFiles: {{ upload_max_files }},
+    speechSubsUrl: "{% url 'videogen:api_speech_subtitles' project.pk %}",
     sfxUploadUrl: "{% url 'videogen:api_sfx_upload' %}",
     editPlanUrl: "{% url 'videogen:api_edit_plan' project.pk %}",
     editPlanApplyUrl: "{% url 'videogen:api_edit_plan_apply' project.pk %}",

@@ -372,6 +372,58 @@
     showError("");
   });
 
+  // ---------- ถอดเสียงพูด ----------
+  const sttMethod = $("#aeSttMethod"),
+    sttLang = $("#aeSttLang");
+  const usd = (v) => "$" + (v < 0.01 ? v.toFixed(4) : v.toFixed(2));
+  if (sttMethod) {
+    const secs = AE.clips.reduce((a, c) => a + c.duration, 0);
+    for (const [k, m] of Object.entries(AE.stt_methods)) sttMethod.append(el("option", { value: k, text: `${m.label} · ${m.hint} (ประมาณ ${usd(secs * m.usd_per_second)})` }));
+    sttMethod.value = AE.stt_method;
+    for (const [k, label] of Object.entries(AE.stt_languages)) sttLang.append(el("option", { value: k, text: label }));
+  }
+  const loading = (text) => {
+    $("#aeLoadingText").textContent = text || "";
+    $("#aeLoading").hidden = !text;
+  };
+  const speechOptions = () => ({ method: sttMethod.value, language: sttLang.value });
+  // ถอดทีละคลิป (คลิปที่เคยถอดแล้วเซิร์ฟเวอร์คืนผลเดิมทันที) — คืนข้อความผิดพลาด หรือ "" เมื่อครบ
+  async function transcribeAll() {
+    const opt = speechOptions();
+    let cost = 0;
+    for (const [i, c] of AE.clips.entries()) {
+      loading(`กำลังถอดเสียงพูด คลิป ${i + 1}/${AE.clips.length}…`);
+      const r = await post(c.transcribe_url, opt);
+      if (!r.ok) return `${c.label}: ${r.error || "ถอดเสียงไม่สำเร็จ"}`;
+      cost += r.cost || 0;
+    }
+    if (cost) toast(`ถอดเสียงเสร็จ ค่าใช้จ่าย ${usd(cost)}`);
+    return "";
+  }
+  const speechBtn = $("#aeSpeechSubs");
+  if (speechBtn)
+    speechBtn.addEventListener("click", async () => {
+      if (busy) return;
+      if (subBox.children.length && !confirm("แทนที่ซับทั้งหมดในแผนนี้ด้วยซับจากเสียงพูด?")) return;
+      busy = true;
+      speechBtn.disabled = true;
+      showError("");
+      let error = await transcribeAll(),
+        r = {};
+      if (!error) {
+        r = await post(VG.speechSubsUrl, { plan: collect(), ...speechOptions() });
+        if (!r.ok) error = r.error || "สร้างซับไม่สำเร็จ";
+      }
+      loading("");
+      busy = false;
+      speechBtn.disabled = false;
+      if (error) return showError(error, r.problems);
+      if (!r.items.length) return toast("ไม่พบเสียงพูดในช่วงที่ตัดไว้ ซับเดิมยังอยู่", "error");
+      subBox.textContent = "";
+      r.items.forEach((it) => subBox.append(subRow(it)));
+      refresh();
+    });
+
   // ---------- ขอแผนจาก AI ----------
   const planBtn = $("#aePlanBtn");
   if (planBtn)
@@ -380,10 +432,12 @@
       busy = true;
       planBtn.disabled = true;
       showError("");
-      $("#aeLoading").hidden = false;
       const target = $("#aeTarget").value.trim();
-      const r = await post(VG.editPlanUrl, { brief: $("#aeBrief").value.trim(), selling_points: $("#aePoints").value.trim(), target_duration: target || null });
-      $("#aeLoading").hidden = true;
+      const speech = $("#aeSpeech").checked ? speechOptions() : null;
+      const sttError = speech ? await transcribeAll() : "";
+      if (!sttError) loading("AI กำลังวางแผนตัดต่อ… (อาจใช้เวลาสักครู่)");
+      const r = sttError ? { ok: false, error: sttError } : await post(VG.editPlanUrl, { brief: $("#aeBrief").value.trim(), selling_points: $("#aePoints").value.trim(), speech, target_duration: target || null });
+      loading("");
       busy = false;
       planBtn.disabled = false;
       if (!r.ok) return showError(r.error || "AI วางแผนไม่สำเร็จ", r.problems);

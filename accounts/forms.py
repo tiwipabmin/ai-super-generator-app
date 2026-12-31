@@ -51,7 +51,7 @@ class SettingsForm(StyledMixin, forms.ModelForm):
 
     class Meta:
         model = UserSettings
-        fields = ("default_model", "system_prompt", "temperature")
+        fields = ("default_model", "system_prompt", "temperature", "stt_method")
         widgets = {
             "default_model": forms.TextInput(attrs={"placeholder": "เช่น meta-llama/llama-3.3-70b-instruct:free"}),
             "system_prompt": forms.Textarea(attrs={"rows": 4, "placeholder": "เช่น ตอบเป็นภาษาไทย กระชับ เข้าใจง่าย"}),

@@ -465,13 +465,15 @@ def _clip_lines(clips: list[dict]) -> str:
             line += f"; shows: {c['description'].strip()[:600]}"
         if c.get("narration"):
             line += f"; narration: \"{c['narration'].strip()[:400]}\""
+        if c.get("speech"):
+            line += f"; actual speech with times in this clip: {c['speech']}"
         lines.append(line)
     return "\n".join(lines)
 
 
 def build_user_prompt(clips: list[dict], brief: str = "", target_duration: float | None = None,
                       language: str = "th", has_music: bool = False, selling_points: list[str] | None = None,
-                      user_sounds: dict[str, str] | None = None) -> str:
+                      user_sounds: dict[str, str] | None = None, speech_subtitles: bool = False) -> str:
     lang = client.LANG_NAME.get(language, language or "Thai")
     parts = [f"Source clips:\n{_clip_lines(clips)}",
              f"Total source footage: {sum(float(c['duration']) for c in clips):.2f}s",
@@ -479,6 +481,10 @@ def build_user_prompt(clips: list[dict], brief: str = "", target_duration: float
              f"Background music track available: {'yes' if has_music else 'no (set music.enabled=false)'}"]
     if target_duration:
         parts.append(f"Target output duration: about {float(target_duration):.0f}s")
+    if speech_subtitles:
+        parts.append("Subtitles will be generated automatically from the actual speech, timed to your cuts: leave "
+                     "subtitles.items empty (you may still set position and font_size). Do not cut in the middle of a spoken "
+                     "phrase; use the speech times to choose cut points.")
     if user_sounds:
         parts.append("User sounds (id: name):\n" + "\n".join(f"- {ref}: {name}" for ref, name in user_sounds.items()))
     if selling_points:
@@ -515,11 +521,13 @@ def _check_sounds(plan: dict, user_sounds: dict[str, str]) -> None:
 
 def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, target_duration: float | None = None,
               language: str = "th", has_music: bool = False, style_block: str = "", attempts: int = 2,
-              selling_points: list[str] | None = None, user_sounds: dict[str, str] | None = None) -> dict:
+              selling_points: list[str] | None = None, user_sounds: dict[str, str] | None = None,
+              speech_subtitles=None) -> dict:
     """ขอแผนตัดต่อจาก LLM แล้วตรวจ — ถ้าไม่ผ่าน ส่งรายการข้อผิดพลาดกลับไปให้แก้ (สูงสุด `attempts` รอบ)
 
     clips: [{"duration": float, "description": str, "narration": str}, ...] เรียงตาม index
     style_block: ข้อความสไตล์การตัดต่อเฉพาะผู้ใช้ (ไม่บังคับ, ~800 ตัวอักษร) — แทรกใน system prompt
+    speech_subtitles: ฟังก์ชัน plan → รายการซับจากคำพูดจริง (stt.speech_subtitles) ใช้แทนซับที่ LLM เขียน
     คืนแผนที่ผ่าน validate_plan แล้ว; raise PlanError / ValueError ถ้าไม่สำเร็จ
     """
     if not clips:
@@ -528,7 +536,8 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
     system = SYSTEM_PROMPT + json.dumps(PLAN_SCHEMA, separators=(",", ":"))
     if style_block.strip():
         system += "\n\nThis user's editing preferences (follow unless the brief says otherwise):\n" + style_block.strip()[:800]
-    user = build_user_prompt(clips, brief, target_duration, language, has_music, selling_points, user_sounds)
+    user = build_user_prompt(clips, brief, target_duration, language, has_music, selling_points, user_sounds,
+                             speech_subtitles is not None)
     last_err: PlanError | None = None
     for attempt in range(max(1, attempts)):
         prompt = user
@@ -537,7 +546,11 @@ def plan_edit(api_key: str, model: str, clips: list[dict], brief: str = "", *, t
                        "full corrected plan:\n- " + "\n- ".join(last_err.errors[:20]))
         raw = client._chat_json(api_key, model, system, prompt)
         try:
+            if speech_subtitles is not None and isinstance(raw, dict) and isinstance(raw.get("subtitles"), dict):
+                raw["subtitles"].pop("items", None)
             plan = validate_plan(raw, durations)
+            if speech_subtitles is not None:
+                plan["subtitles"]["items"] = speech_subtitles(plan)
             _check_points(plan, selling_points or [])
             _check_sounds(plan, user_sounds or {})
         except PlanError as e:

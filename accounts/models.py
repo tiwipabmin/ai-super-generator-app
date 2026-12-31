@@ -57,6 +57,8 @@ class UserSettings(models.Model):
     default_model = models.CharField("โมเดลเริ่มต้น", max_length=200, blank=True, default="")
     system_prompt = models.TextField("System prompt", blank=True, default="")
     temperature = models.FloatField(default=0.7)
+    stt_method = models.CharField("วิธีถอดเสียงเริ่มต้น", max_length=20, default="accurate",
+                                  choices=[("accurate", "แม่นยำ (Scribe v3)"), ("economy", "ประหยัด (Whisper Large v3)")])
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

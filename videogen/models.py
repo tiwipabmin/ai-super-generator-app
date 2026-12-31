@@ -113,6 +113,23 @@ class Scene(models.Model):
         return self.source == self.Source.UPLOAD
 
 
+class ClipTranscript(models.Model):
+    """ผลถอดเสียงพูดของคลิป เก็บไว้ใช้ซ้ำเพื่อไม่ให้เสียเงินซ้ำ — ใช้ได้เฉพาะเมื่อ file_name ตรงกับไฟล์ปัจจุบันของฉาก"""
+    scene = models.ForeignKey(Scene, on_delete=models.CASCADE, related_name="transcripts")
+    model = models.CharField(max_length=200)
+    language = models.CharField(max_length=10)
+    file_name = models.CharField(max_length=255)
+    units = models.JSONField(default=list, blank=True)  # [{"start", "end", "text"}] เวลาในคลิปต้นฉบับ, [] = ไม่มีเสียงพูด
+    cost = models.FloatField(default=0)
+    created_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [("scene", "model", "language")]
+
+    def __str__(self):
+        return f"{self.scene} {self.model} ({self.language})"
+
+
 class SceneVersion(models.Model):
     """เวอร์ชันเก่าของฉาก — เก็บไว้เมื่อผู้ใช้แก้ prompt แล้วสร้างฉากใหม่ (กดกลับไปใช้ได้)"""
 
