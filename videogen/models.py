@@ -184,6 +184,7 @@ class EditPlan(models.Model):
     project = models.ForeignKey(VideoProject, on_delete=models.CASCADE, related_name="edit_plans")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     brief = models.TextField(blank=True, default="")  # โจทย์ที่ผู้ใช้บอก AI
+    selling_points = models.TextField(blank=True, default="")  # จุดขายของสินค้า หนึ่งบรรทัดต่อหนึ่งข้อ
     target_duration = models.FloatField(null=True, blank=True)
     model = models.CharField(max_length=200, blank=True, default="")  # โมเดลที่วางแผน
     scene_ids = models.JSONField(default=list, blank=True)  # id ฉากตามลำดับ clip index ในแผน
@@ -209,6 +210,7 @@ class EditPlan(models.Model):
         from django.utils import timezone
         return {
             "id": self.pk, "status": self.status, "status_label": self.get_status_display(), "brief": self.brief,
+            "selling_points": self.selling_points,
             "target_duration": self.target_duration, "model": self.model, "scene_ids": list(self.scene_ids or []),
             "plan": self.plan, "edited": self.edited, "by_ai": self.ai_plan is not None,
             "created_at": timezone.localtime(self.created_at).strftime("%d/%m/%Y %H:%M"),

@@ -97,7 +97,8 @@ def _subtitle_style(subs: dict) -> str:
 
 def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: str | None = None, fps: int = 24,
                 infos: list[dict] | None = None) -> None:
-    """ทำตามแผนตัดต่อ (ผ่าน editplan.validate_plan แล้ว): ตัดช่วง → เรียงลำดับ → ทรานซิชัน → ซับไตเติล → เพลง"""
+    """ทำตามแผนตัดต่อ (ผ่าน editplan.validate_plan แล้ว): ตัดช่วง → เรียงลำดับ → ทรานซิชัน → ซับไตเติล → ข้อความบนจอ → เพลง"""
+    from . import textfx
     from .editplan import segment_length, timeline_duration
 
     infos = infos or [probe(p) for p in clip_paths]
@@ -166,6 +167,12 @@ def render_plan(plan: dict, clip_paths: list[str], out_path: str, music_path: st
             else:
                 args += ["-i", "subs.srt"]
                 sub_map = ["-map", f"{next_input}:s", "-c:s", "mov_text"]
+
+        texts = plan.get("texts") or {}
+        if texts.get("items"):
+            textfx.write_ass(texts, W, H, tmp)
+            filters.append(f"{vacc}ass={textfx.ASS_NAME}:fontsdir=.[vtext]")
+            vacc = "[vtext]"
 
         args += ["-filter_complex", ";".join(filters), "-map", vacc, "-map", aacc, *sub_map,
                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "192k",

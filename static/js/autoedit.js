@@ -70,7 +70,8 @@
 
   // ---------- ตัวแก้แผน ----------
   const segBox = $("#aeSegments"),
-    subBox = $("#aeSubs");
+    subBox = $("#aeSubs"),
+    textBox = $("#aeTexts");
 
   function clipSelect(value) {
     const s = el("select", { class: "input sm", "data-f": "clip", "aria-label": "คลิป" });
@@ -132,6 +133,33 @@
       rowButtons(false),
     ]);
   }
+  function optSelect(field, options, value, label) {
+    const s = el("select", { class: "input sm", "data-f": field, "aria-label": label, title: label });
+    for (const [v, text] of Object.entries(options)) {
+      const o = el("option", { value: v, text });
+      if (v === value) o.selected = true;
+      s.append(o);
+    }
+    return s;
+  }
+  function textRow(it) {
+    const input = el("textarea", { class: "input sm ae-text", "data-f": "text", rows: "2", maxlength: "120", placeholder: "ข้อความบนจอ (ขึ้นบรรทัดใหม่ได้ ไม่เกิน 3 บรรทัด)", "aria-label": "ข้อความบนจอ" });
+    input.value = it.text || "";
+    const row = el("div", { class: "ae-row ae-textfx" }, [
+      el("label", { class: "small" }, ["ตั้งแต่ ", numInput("start", it.start ?? 0, "เริ่ม (วินาที)")]),
+      el("label", { class: "small" }, ["ถึง ", numInput("end", it.end ?? 3, "จบ (วินาที)")]),
+      optSelect("style", AE.text_styles, it.style || "point", "รูปแบบ"),
+      optSelect("position", AE.text_positions, it.position || "center-left", "ตำแหน่ง"),
+      optSelect("animation", AE.text_animations, it.animation || "slide-left", "แอนิเมชัน"),
+      input,
+      rowButtons(false),
+    ]);
+    if (it.point) {
+      row.dataset.point = it.point; // ข้อความนี้ย่อมาจากจุดขายข้อไหน
+      row.insertBefore(el("span", { class: "muted small", text: `จากจุดขายข้อ ${it.point}` }), row.lastElementChild);
+    }
+    return row;
+  }
   function refresh() {
     [...segBox.children].forEach((r, i) => {
       $(".ae-idx", r).textContent = i + 1;
@@ -156,10 +184,22 @@
     const items = [...subBox.children]
       .map((r) => ({ start: num($("[data-f=start]", r).value), end: num($("[data-f=end]", r).value), text: $("[data-f=text]", r).value.trim() }))
       .filter((it) => it.text);
+    const texts = [...textBox.children]
+      .map((r) => ({
+        start: num($("[data-f=start]", r).value),
+        end: num($("[data-f=end]", r).value),
+        text: $("[data-f=text]", r).value.trim(),
+        style: $("[data-f=style]", r).value,
+        position: $("[data-f=position]", r).value,
+        animation: $("[data-f=animation]", r).value,
+        point: r.dataset.point ? parseInt(r.dataset.point, 10) : null,
+      }))
+      .filter((it) => it.text);
     return {
       version: 1,
       segments,
       subtitles: { burn: $("#aeBurn").checked, position: $("#aeSubPos").value, font_size: Math.round(num($("#aeFont").value, 28)), items },
+      texts: { accent: $("#aeAccent").value, items: texts },
       music: { enabled: $("#aeMusic").checked, volume: num($("#aeVol").value, 0.25), fade_in: num($("#aeFadeIn").value, 1), fade_out: num($("#aeFadeOut").value, 2) },
       notes: $("#aeNotes").dataset.notes || "",
     };
@@ -169,12 +209,16 @@
     showError("");
     segBox.textContent = "";
     subBox.textContent = "";
+    textBox.textContent = "";
     (plan.segments || []).forEach((s) => segBox.append(segRow(s)));
     const subs = plan.subtitles || {};
     (subs.items || []).forEach((it) => subBox.append(subRow(it)));
     $("#aeBurn").checked = subs.burn !== false;
     $("#aeSubPos").value = subs.position === "top" ? "top" : "bottom";
     $("#aeFont").value = subs.font_size || 28;
+    const texts = plan.texts || {}; // แผนเก่าก่อนมีข้อความบนจอไม่มีส่วนนี้
+    (texts.items || []).forEach((it) => textBox.append(textRow(it)));
+    $("#aeAccent").value = texts.accent || AE.text_accent;
     const music = plan.music || {};
     $("#aeMusic").checked = music.enabled !== false;
     $("#aeVol").value = music.volume ?? 0.25;
@@ -192,7 +236,7 @@
 
   segBox.addEventListener("input", refresh);
   segBox.addEventListener("change", refresh);
-  for (const box of [segBox, subBox]) {
+  for (const box of [segBox, subBox, textBox]) {
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
       if (!b) return;
@@ -219,6 +263,15 @@
       subBox.append(subRow({ start: st, end: st + 2, text: "" }));
       $("[data-f=text]", subBox.lastElementChild).focus();
     });
+  const addText = $("#aeAddText");
+  if (addText)
+    addText.addEventListener("click", () => {
+      const last = [...textBox.children].pop();
+      const st = last ? num($("[data-f=start]", last).value) + 0.8 : 0;
+      const en = last ? Math.max(num($("[data-f=end]", last).value), st + 1.5) : 3;
+      textBox.append(textRow({ start: st, end: en }));
+      $("[data-f=text]", textBox.lastElementChild).focus();
+    });
   $("#aeClose").addEventListener("click", () => {
     $("#aeEditor").hidden = true;
     showError("");
@@ -234,7 +287,7 @@
       showError("");
       $("#aeLoading").hidden = false;
       const target = $("#aeTarget").value.trim();
-      const r = await post(VG.editPlanUrl, { brief: $("#aeBrief").value.trim(), target_duration: target || null });
+      const r = await post(VG.editPlanUrl, { brief: $("#aeBrief").value.trim(), selling_points: $("#aePoints").value.trim(), target_duration: target || null });
       $("#aeLoading").hidden = true;
       busy = false;
       planBtn.disabled = false;
@@ -244,7 +297,7 @@
         if (AE.clips[i] && AE.clips[i].scene_id === c.scene_id) AE.clips[i].duration = c.duration;
       });
       openEditor(r.plan, r.plan_id, "แผนจาก AI (ยังไม่ได้ใช้)");
-      addHistory({ id: r.plan_id, status: "draft", status_label: "ร่างจาก AI", brief: $("#aeBrief").value.trim(), created_at: "เมื่อสักครู่", scene_ids: clipIds, plan: r.plan, edited: false });
+      addHistory({ id: r.plan_id, status: "draft", status_label: "ร่างจาก AI", brief: $("#aeBrief").value.trim(), selling_points: $("#aePoints").value.trim(), created_at: "เมื่อสักครู่", scene_ids: clipIds, plan: r.plan, edited: false });
     });
 
   // ---------- สั่งใช้ / ยกเลิกแผน ----------
@@ -297,6 +350,7 @@
     return el("div", { class: "ae-hist-item" }, [
       el("div", { class: "ae-hist-top" }, [el("b", { text: `#${p.id}` }), ...tags, el("span", { class: "muted small", text: p.created_at })]),
       el("p", { class: "small" + (p.brief ? "" : " muted"), text: p.brief || "(ไม่ได้ระบุโจทย์)" }),
+      ...(p.selling_points ? [el("p", { class: "small", text: "จุดขาย:\n" + p.selling_points })] : []),
       btn,
     ]);
   }

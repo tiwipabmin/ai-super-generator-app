@@ -4630,6 +4630,11 @@ td.right .status + .inline {
 .input.sm.ae-text {
   flex: 1 1 240px;
 }
+textarea.input.sm.ae-text {
+  height: auto;
+  min-height: 52px;
+  padding: 6px 11px;
+}
 .ae-row-btns {
   display: inline-flex;
   gap: 4px;
