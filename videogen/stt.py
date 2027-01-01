@@ -300,7 +300,7 @@ def api_speech_subtitles(request, pk):
             subs = plan.get("subtitles")
             plan = {"segments": plan.get("segments"),
                     "subtitles": {"font_size": subs.get("font_size", 28) if isinstance(subs, dict) else 28}}
-        plan = editplan.validate_plan(plan, durations)
+        plan = editplan.validate_plan(editplan.fit_segments(plan, durations)[0], durations)
         transcripts = cached(scenes, method, language)
         used = {scenes[s["clip"]].pk for s in plan["segments"]}
         if used - transcripts.keys():
@@ -309,7 +309,8 @@ def api_speech_subtitles(request, pk):
     except media.FFmpegMissing as e:
         return _bad(str(e), 500)
     except editplan.PlanError as e:
-        return JsonResponse({"error": str(e), "problems": e.errors}, status=400)
+        return JsonResponse({"error": "ช่วงวิดีโอในแผนยังไม่ถูกต้อง แก้จุดเหล่านี้ก่อน",
+                             "problems": editplan.thai_problems(e.errors, plan)}, status=400)
     except SttError as e:
         return _bad(str(e))
     return JsonResponse({"ok": True, "items": items})

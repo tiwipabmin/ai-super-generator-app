@@ -469,6 +469,8 @@ def api_edit_plan_apply(request, pk):
     """ตรวจแผน (ที่ AI ทำหรือผู้ใช้แก้) แล้วสั่ง worker รวมคลิปใหม่ตามแผน — {"clear": true} = กลับไปต่อคลิปแบบเดิม
 
     {"plan": {...}, "plan_id": n} — plan_id คือแผนในประวัติที่แผนนี้มาจาก (ร่างของ AI หรือแผนเก่าที่เปิดมาแก้ต่อ)
+    ถ้าแก้ช่วงแล้วส่วนอื่นไม่พอดี (เช่น ซับอยู่หลังวิดีโอจบ) ตอบ 409 + needs_confirm พร้อมรายการที่จะปรับ
+    ส่งซ้ำพร้อม {"fit": true} = ผู้ใช้ยอมให้ปรับแล้ว
     ทุกครั้งที่สั่งใช้จะถูกบันทึกเป็น EditPlan สถานะ "ใช้อยู่" และแผนที่ใช้อยู่ก่อนหน้าเปลี่ยนเป็น "ถูกแทนที่"
     """
     p = get_object_or_404(VideoProject, pk=pk, user=request.user)
@@ -505,12 +507,17 @@ def api_edit_plan_apply(request, pk):
                 return _bad("ไม่พบแผนนี้ในประวัติของงาน", 404)
             if list(source.scene_ids or []) != scene_ids:
                 return _bad("คลิปเปลี่ยนไปหลังจากวางแผนนี้ (ลำดับ เพิ่ม หรือลบคลิป) — ให้ AI วางแผนใหม่")
+        durations, fitted = [c["duration"] for c in clips], req.get("plan")
         try:
-            plan = editplan.validate_plan(req.get("plan"), [c["duration"] for c in clips])
+            fitted, changes = editplan.fit_plan(fitted, durations)
+            plan = editplan.validate_plan(fitted, durations)
         except editplan.PlanError as e:
-            return JsonResponse({"error": str(e), "problems": e.errors}, status=400)
+            return JsonResponse({"error": "แผนตัดต่อนี้ยังใช้ไม่ได้ แก้จุดเหล่านี้ก่อน",
+                                 "problems": editplan.thai_problems(e.errors, fitted)}, status=400)
         if sfx.sound_paths(plan, request.user.pk)[1]:
             return _bad("แผนนี้ใช้เสียงเอฟเฟกต์ที่ถูกลบไปแล้ว — เลือกเสียงอื่นหรือเอาออกก่อน")
+        if changes and not req.get("fit"):
+            return JsonResponse({"error": "บางส่วนของแผนไม่พอดีกับวิดีโอหลังแก้", "needs_confirm": True, "changes": changes}, status=409)
         cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, scene_ids
         close_applied_plans(p, EditPlan.Status.REPLACED)
         now = timezone.now()
@@ -522,7 +529,7 @@ def api_edit_plan_apply(request, pk):
                               target_duration=source.target_duration if source else None,
                               model=source.model if source else "", ai_plan=source.ai_plan if source else None)
         record.status, record.final_plan, record.applied_at, record.closed_at = EditPlan.Status.APPLIED, plan, now, None
-        record.edited = record.ai_plan is None or not _same_plan(record.ai_plan, plan, [c["duration"] for c in clips])
+        record.edited = record.ai_plan is None or not _same_plan(record.ai_plan, plan, durations)
         record.save()
         cfg["edit_plan_id"] = record.pk
     p.config = cfg

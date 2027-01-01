@@ -55,6 +55,7 @@
     return Number.isFinite(f) ? f : d;
   };
   const fmt = (v) => String(Math.round(num(v) * 100) / 100);
+  const exact = (v) => String(Math.round(num(v) * 1000) / 1000); // ละเอียดเท่าเซิร์ฟเวอร์ เปิดแผนแล้วส่งกลับต้องได้ค่าเดิม
   function showError(msg, problems) {
     const box = $("#aeError");
     box.textContent = "";
@@ -66,6 +67,7 @@
       box.append(ul);
     }
     box.hidden = false;
+    box.scrollIntoView({ behavior: "smooth", block: "center" }); // กล่องอยู่เหนือตัวแก้แผน แต่ปุ่มสั่งตัดต่ออยู่ล่างสุด
   }
 
   // ---------- ตัวแก้แผน ----------
@@ -99,7 +101,7 @@
       step: "0.1",
       min: "0",
       "data-f": field,
-      value: fmt(value),
+      value: exact(value),
       "aria-label": label,
       title: label,
       ...attrs,
@@ -277,7 +279,18 @@
   }
 
   segBox.addEventListener("input", refresh);
-  segBox.addEventListener("change", refresh);
+  segBox.addEventListener("change", (e) => {
+    if (e.target.dataset.f === "clip") {
+      // เปลี่ยนเป็นคลิปที่สั้นกว่า → ช่วงเดิมอาจเลยท้ายคลิปใหม่
+      const row = e.target.closest(".ae-row"),
+        start = $("[data-f=start]", row),
+        end = $("[data-f=end]", row),
+        max = AE.clips[+e.target.value].duration;
+      if (num(end.value) > max) end.value = exact(max);
+      if (num(start.value) >= num(end.value)) start.value = "0";
+    }
+    refresh();
+  });
   for (const box of [segBox, subBox, textBox, sfxBox]) {
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
@@ -457,10 +470,18 @@
     const btn = $("#aeApply");
     btn.disabled = true;
     showError("");
-    const r = await post(VG.editPlanApplyUrl, { plan: collect(), plan_id: sourceId });
+    const body = { plan: collect(), plan_id: sourceId };
+    let r = await post(VG.editPlanApplyUrl, body);
+    let declined = false;
+    if (!r.ok && r.needs_confirm) {
+      const more = r.changes.length > 12 ? `\n… และอีก ${r.changes.length - 12} รายการ` : "";
+      declined = !confirm(`${r.error} ระบบจะปรับดังนี้\n\n- ${r.changes.slice(0, 12).join("\n- ")}${more}\n\nปรับแล้วตัดต่อเลยไหม? (ยกเลิก = กลับไปแก้เอง)`);
+      if (!declined) r = await post(VG.editPlanApplyUrl, { ...body, fit: true });
+    }
     if (!r.ok) {
       busy = false;
       btn.disabled = false;
+      if (declined) return showError(r.error, r.changes);
       return showError(r.error || "สั่งตัดต่อไม่สำเร็จ", r.problems);
     }
     if (window.__vgCheckBadge) window.__vgCheckBadge();
