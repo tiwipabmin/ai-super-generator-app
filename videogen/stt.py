@@ -309,7 +309,7 @@ def api_speech_subtitles(request, pk):
     except media.FFmpegMissing as e:
         return _bad(str(e), 500)
     except editplan.PlanError as e:
-        return JsonResponse({"error": "ช่วงวิดีโอในแผนยังไม่ถูกต้อง แก้จุดเหล่านี้ก่อน",
+        return JsonResponse({"error": "ช่วงวิดีโอในแผนยังใช้ไม่ได้",
                              "problems": editplan.thai_problems(e.errors, plan)}, status=400)
     except SttError as e:
         return _bad(str(e))

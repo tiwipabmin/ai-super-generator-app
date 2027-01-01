@@ -28,7 +28,7 @@
   {% endif %}
 
   <div class="ae-loading" id="aeLoading" hidden><span class="spinner"></span> <span id="aeLoadingText">AI กำลังวางแผนตัดต่อ… (อาจใช้เวลาสักครู่)</span></div>
-  <div class="err-box" id="aeError" hidden></div>
+  <div class="ae-issues bad" id="aeError" role="alert" hidden></div>
 
   <div class="ae-editor" id="aeEditor" hidden>
     <div class="ae-editor-head">
@@ -86,6 +86,7 @@
       <label class="small">Fade out <input class="input sm ae-num" type="number" id="aeFadeOut" min="0" max="10" step="0.5"></label>
     </div>
 
+    <div class="ae-issues" id="aeIssues" role="status" hidden></div>
     <div class="ae-buttons">
       <button type="button" class="btn btn-ghost" id="aeClose">ปิด</button>
       <button type="button" class="btn btn-primary" id="aeApply" {% if project.is_active %}disabled{% endif %}>สั่งตัดต่อตามแผนนี้</button>

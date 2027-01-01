@@ -4574,10 +4574,112 @@ td.right .status + .inline {
   align-items: center;
   gap: 8px;
 }
-.ae-error ul,
-#aeError ul {
-  margin: 6px 0 0;
-  padding-left: 20px;
+/* กล่องแจ้งปัญหาของแผน: bad = ต้องแก้, adjust = ระบบปรับให้ได้, ok = แก้ครบแล้ว */
+.ae-issues {
+  --tone: 248, 113, 122;
+  border: 1px solid rgba(var(--tone), 0.35);
+  border-radius: var(--radius-sm);
+  background: rgba(var(--tone), 0.06);
+  padding: 14px;
+  margin-top: 10px;
+}
+.ae-issues[hidden] {
+  display: none;
+}
+.ae-issues.adjust {
+  --tone: 251, 191, 36;
+}
+.ae-issues.ok {
+  --tone: 52, 211, 153;
+}
+.ae-issues p {
+  margin: 0;
+}
+.ae-issues-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ae-issues-head p {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.ae-issues-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-weight: 700;
+  color: rgb(var(--tone));
+  background: rgba(var(--tone), 0.16);
+}
+.ae-issue-list {
+  list-style: none;
+  counter-reset: issue;
+  margin: 12px 0 0;
+  padding: 0;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.ae-issue-list li {
+  counter-increment: issue;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+}
+.ae-issue-list li::before {
+  content: counter(issue) ".";
+  flex: none;
+  width: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+.ae-issue-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ae-issue-body p {
+  color: var(--text-2);
+}
+.ae-issue-body .ae-issue-fix {
+  color: var(--text);
+  margin-top: 2px;
+}
+.ae-issue-fix span {
+  color: rgb(var(--tone));
+  font-weight: 600;
+  margin-right: 6px;
+}
+.ae-issues-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.ae-row.ae-bad,
+.input.ae-bad {
+  border-color: var(--danger);
+}
+.ae-row.ae-adjust,
+.input.ae-adjust {
+  border-color: var(--warn);
+}
+.ae-row-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+.ae-adjust .ae-row-note {
+  color: var(--warn);
 }
 .ae-editor {
   border-top: 1px solid var(--border);

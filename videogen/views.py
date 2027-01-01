@@ -446,13 +446,19 @@ def api_edit_plan(request, pk):
             selling_points=editplan.split_selling_points(selling_points),
             user_sounds={s.ref: s.name for s in request.user.sound_effects.all()}, speech_subtitles=speech)
     except editplan.PlanError as e:
-        return JsonResponse({"error": str(e), "problems": e.errors}, status=502)
+        return JsonResponse({"error": "AI ร่างแผนที่ยังใช้ไม่ได้ — ลองกดวางแผนอีกครั้ง หรือเขียนโจทย์ให้ชัดขึ้น",
+                             "problems": editplan.thai_problems(e.errors)}, status=502)
     except (ValueError, requests.RequestException) as e:
         return JsonResponse({"error": str(e)}, status=502)
     draft = EditPlan.objects.create(project=p, brief=brief, selling_points=selling_points, target_duration=target, model=model[:200],
                                     scene_ids=[c["scene_id"] for c in clips], ai_plan=plan)
     return JsonResponse({"ok": True, "plan_id": draft.pk, "plan": plan, "duration": round(editplan.timeline_duration(plan), 2),
                          "clips": [{k: c[k] for k in ("scene_id", "duration")} for c in clips]})
+
+
+def _plan_blocked(problem: str, fix: str):
+    """สั่งใช้แผนไม่ได้ด้วยเหตุที่ไม่ได้อยู่ในตัวแผน — รูปแบบเดียวกับปัญหาในแผนเพื่อให้หน้าเว็บแสดงเหมือนกัน"""
+    return JsonResponse({"error": problem, "problems": [editplan._issue(None, None, None, problem, fix)]}, status=400)
 
 
 def _same_plan(a: dict, b: dict, durations: list[float]) -> bool:
@@ -470,7 +476,9 @@ def api_edit_plan_apply(request, pk):
 
     {"plan": {...}, "plan_id": n} — plan_id คือแผนในประวัติที่แผนนี้มาจาก (ร่างของ AI หรือแผนเก่าที่เปิดมาแก้ต่อ)
     ถ้าแก้ช่วงแล้วส่วนอื่นไม่พอดี (เช่น ซับอยู่หลังวิดีโอจบ) ตอบ 409 + needs_confirm พร้อมรายการที่จะปรับ
-    ส่งซ้ำพร้อม {"fit": true} = ผู้ใช้ยอมให้ปรับแล้ว
+    และแผนที่ปรับแล้ว ส่งซ้ำพร้อม {"fit": true} = ผู้ใช้ยอมให้ปรับแล้ว
+    {"check": true} = ตรวจอย่างเดียว ไม่บันทึก (หน้าเว็บเรียกระหว่างแก้แผน) ตอบ 200 พร้อม problems และ changes
+    problems และ changes เป็นรายการของ editplan._issue
     ทุกครั้งที่สั่งใช้จะถูกบันทึกเป็น EditPlan สถานะ "ใช้อยู่" และแผนที่ใช้อยู่ก่อนหน้าเปลี่ยนเป็น "ถูกแทนที่"
     """
     p = get_object_or_404(VideoProject, pk=pk, user=request.user)
@@ -479,7 +487,7 @@ def api_edit_plan_apply(request, pk):
     except json.JSONDecodeError:
         return _bad("invalid json")
     if p.is_active:
-        return _bad("งานนี้กำลังทำงานอยู่")
+        return _plan_blocked("งานนี้กำลังทำงานอยู่", "รอให้งานเสร็จแล้วรีเฟรชหน้า จากนั้นเปิดแผนจากประวัติแผนตัดต่อ")
     cfg = dict(p.config or {})
     if req.get("clear"):
         cfg.pop("edit_plan", None)
@@ -497,7 +505,7 @@ def api_edit_plan_apply(request, pk):
         except media.FFmpegMissing as e:
             return _bad(str(e), 500)
         if not clips:
-            return _bad("ยังไม่มีฉากที่สร้างเสร็จให้ตัดต่อ")
+            return _plan_blocked("ยังไม่มีคลิปที่เสร็จแล้วให้ตัดต่อ", "รอให้ฉากสร้างเสร็จ หรืออัปโหลดคลิปก่อน")
         scene_ids = [s.pk for s in done]
         source = None
         if req.get("plan_id") not in (None, ""):
@@ -506,18 +514,24 @@ def api_edit_plan_apply(request, pk):
             if source is None:
                 return _bad("ไม่พบแผนนี้ในประวัติของงาน", 404)
             if list(source.scene_ids or []) != scene_ids:
-                return _bad("คลิปเปลี่ยนไปหลังจากวางแผนนี้ (ลำดับ เพิ่ม หรือลบคลิป) — ให้ AI วางแผนใหม่")
+                return _plan_blocked("คลิปเปลี่ยนไปหลังจากวางแผนนี้ (ลำดับ เพิ่ม หรือลบคลิป)",
+                                     "รีเฟรชหน้าแล้วให้ AI วางแผนใหม่ หรือจัดคลิปกลับเป็นเหมือนเดิม")
         durations, fitted = [c["duration"] for c in clips], req.get("plan")
+        plan, changes, problems = None, [], []
         try:
             fitted, changes = editplan.fit_plan(fitted, durations)
             plan = editplan.validate_plan(fitted, durations)
         except editplan.PlanError as e:
-            return JsonResponse({"error": "แผนตัดต่อนี้ยังใช้ไม่ได้ แก้จุดเหล่านี้ก่อน",
-                                 "problems": editplan.thai_problems(e.errors, fitted)}, status=400)
-        if sfx.sound_paths(plan, request.user.pk)[1]:
-            return _bad("แผนนี้ใช้เสียงเอฟเฟกต์ที่ถูกลบไปแล้ว — เลือกเสียงอื่นหรือเอาออกก่อน")
+            problems = editplan.thai_problems(e.errors, fitted)
+        else:
+            problems = editplan.sound_problems(fitted, sfx.sound_paths(plan, request.user.pk)[1])
+        if req.get("check"):
+            return JsonResponse({"ok": True, "problems": problems, "changes": changes, "plan": plan})
+        if problems:
+            return JsonResponse({"error": "แผนตัดต่อนี้ยังใช้ไม่ได้", "problems": problems}, status=400)
         if changes and not req.get("fit"):
-            return JsonResponse({"error": "บางส่วนของแผนไม่พอดีกับวิดีโอหลังแก้", "needs_confirm": True, "changes": changes}, status=409)
+            return JsonResponse({"error": "บางส่วนของแผนไม่พอดีกับวิดีโอหลังแก้", "needs_confirm": True,
+                                 "changes": changes, "plan": plan}, status=409)
         cfg["edit_plan"], cfg["edit_plan_scenes"] = plan, scene_ids
         close_applied_plans(p, EditPlan.Status.REPLACED)
         now = timezone.now()
