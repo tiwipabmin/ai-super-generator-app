@@ -17,6 +17,7 @@
   "notes": "เหตุผลสั้น ๆ"
 }
 """
+import copy
 import json
 import logging
 import math
@@ -52,6 +53,8 @@ MIN_TEXT_TIME = 0.5
 DEFAULT_ACCENT = "#1f7a4d"
 MIN_SEGMENT = 0.3          # วินาที — ช่วงที่สั้นกว่านี้ดูเหมือนภาพกระตุก
 MAX_TRANSITION = 3.0
+PAGE_ROUNDING = 0.51       # Scene.duration ที่หน้าเว็บใช้เป็นวินาทีเต็ม จึงเกินความยาวจริงได้ถึงครึ่งวินาที
+SUB_TOLERANCE = 0.02       # ซับที่ชิดกันแล้วปัดทศนิยม อาจทับกันเล็กน้อย
 EDGE_TOLERANCE = 0.05      # LLM มักปัดเลขเกินความยาวคลิปเล็กน้อย → ยอมแล้วตัดให้พอดี
 
 
@@ -307,7 +310,7 @@ def validate_plan(plan, clip_durations: list[float]) -> dict:
             errors.append(f"{where}.end {end:g} exceeds clip {clip} duration {dur:g}")
             continue
         end = min(end, dur)
-        if end - start < MIN_SEGMENT:
+        if end - start < MIN_SEGMENT - 0.001:  # 0.7 - 0.4 = 0.29999…
             errors.append(f"{where} is shorter than {MIN_SEGMENT}s (start {start:g}, end {end:g})")
             continue
 
@@ -378,7 +381,9 @@ def validate_plan(plan, clip_durations: list[float]) -> dict:
         if len(text) > MAX_SUB_CHARS:
             errors.append(f"{where}.text is longer than {MAX_SUB_CHARS} characters")
             continue
-        if st < prev_end - 0.01 or en <= st:
+        if prev_end - SUB_TOLERANCE <= st < prev_end:
+            st = prev_end
+        if st < prev_end or en <= st:
             errors.append(f"{where} must have end > start and not overlap the previous subtitle")
             continue
         if st >= total:
@@ -420,6 +425,181 @@ def default_plan(clip_durations: list[float], music_volume: float = 0.25) -> dic
         "music": {"volume": music_volume, "fade_in": 1.0, "fade_out": 2.0},
         "subtitles": {"items": []},
     }, clip_durations)
+
+
+# ---------------------------------------------------------------------------
+# แผนที่ผู้ใช้แก้ในหน้าเว็บ: ปรับส่วนที่ไม่พอดีกับช่วงที่เพิ่งแก้ และแปลข้อผิดพลาดเป็นภาษาไทย
+# (แผนจาก LLM ไม่ผ่านส่วนนี้ — ส่งข้อผิดพลาดกลับให้ LLM แก้เองใน plan_edit)
+# ---------------------------------------------------------------------------
+def _short(text) -> str:
+    text = " ".join(str(text).split())
+    return f"“{text[:30]}…”" if len(text) > 30 else f"“{text}”"
+
+
+def _part_items(plan, key: str, field: str = "start") -> list[dict] | None:
+    """items ของส่วนหนึ่งในแผน — None ถ้ารูปแบบผิด (ปล่อยให้ validate_plan รายงาน)"""
+    part = plan.get(key) if isinstance(plan, dict) else None
+    items = part.get("items") if isinstance(part, dict) else None
+    if isinstance(items, list) and all(isinstance(it, dict) and _num(it.get(field)) is not None for it in items):
+        return items
+    return None
+
+
+def _issue(part: str | None, index: int | None, item: dict | None, problem: str, fix: str, field: str = "start") -> dict:
+    """ปัญหาหนึ่งข้อที่หน้าแก้แผนแสดง: อยู่ที่ไหน (title), ผิดอะไร (problem), แก้อย่างไร (fix)
+
+    part + index = แถวในแผนที่หน้าเว็บส่งมา, field = ช่องที่ควรแก้ (data-f ของช่อง) — ใช้พาผู้ใช้ไปที่แถว
+    """
+    item = item or {}
+    names = {"segments": "ช่วงวิดีโอ", "subtitles": "ซับ", "texts": "ข้อความบนจอ", "sfx": "เสียงเอฟเฟกต์", "music": "เพลงประกอบ"}
+    title = names.get(part, "แผนตัดต่อ")
+    if index is not None:
+        if part in ("subtitles", "texts") and str(item.get("text") or "").strip():
+            title += f" {_short(item['text'])}"
+        elif part == "sfx" and _num(item.get("time")) is not None:
+            title += f"ที่วินาที {item['time']:g}"
+        else:
+            title += f"ที่ {index + 1}" if part == "segments" else f"รายการที่ {index + 1}"
+        index = item.get("_row", index)  # fit_plan เรียงและตัดรายการออก → ชี้กลับไปแถวที่หน้าเว็บส่งมา
+    return {"part": part, "index": index, "field": field, "title": title, "problem": problem, "fix": fix}
+
+
+def fit_segments(plan, clip_durations: list[float]) -> tuple[dict, list[dict]]:
+    """ตัดท้ายช่วงที่เลยความยาวคลิป และย่อทรานซิชันที่ยาวเกินช่วง → (แผนใหม่, สิ่งที่ปรับ ในรูป _issue)"""
+    plan, changes = copy.deepcopy(plan), []
+    segs = plan.get("segments") if isinstance(plan, dict) else None
+    if not isinstance(segs, list) or not all(isinstance(s, dict) for s in segs):
+        return plan, changes
+    lengths: list[float | None] = []
+    for i, s in enumerate(segs):
+        clip, start, end = s.get("clip"), _num(s.get("start", 0)), _num(s.get("end", 0))
+        if isinstance(clip, bool) or not isinstance(clip, int) or not 0 <= clip < len(clip_durations) or start is None or end is None:
+            lengths.append(None)
+            continue
+        dur = float(clip_durations[clip])
+        if "end" not in s:
+            end = dur
+        elif end > dur > start:
+            if end > dur + PAGE_ROUNDING:
+                changes.append(_issue("segments", i, s, f"เวลาจบ {end:g} เลยความยาวคลิป ซึ่งยาว {round(dur, 2):g} วินาที",
+                                      f"เปลี่ยนเวลาจบเป็น {round(dur, 2):g}", "end"))
+            s["end"] = end = dur
+        lengths.append(end - start)
+    for i in range(1, len(segs)):
+        t, a, b = segs[i].get("transition"), lengths[i - 1], lengths[i]
+        d = _num(t.get("duration")) if isinstance(t, dict) and t.get("type", "cut") != "cut" else None
+        if d and a and b and min(a, b) >= MIN_SEGMENT and d >= min(a, b) - 0.05:
+            t["duration"] = round(min(a, b) / 2, 2)
+            changes.append(_issue("segments", i, segs[i], f"ทรานซิชัน {d:g} วินาที ยาวเกินช่วงที่ติดกัน ซึ่งยาวแค่ {round(min(a, b), 2):g} วินาที",
+                                  f"ลดทรานซิชันเหลือ {t['duration']:g} วินาที", "tdur"))
+    return plan, changes
+
+
+def fit_plan(plan, clip_durations: list[float]) -> tuple[dict, list[dict]]:
+    """ปรับแผนที่ผู้ใช้แก้ให้พอดีกับไทม์ไลน์ใหม่: fit_segments + เรียงซับ + เอาส่วนที่อยู่หลังวิดีโอจบออก
+
+    คืน (แผนใหม่ที่ยังต้องผ่าน validate_plan, สิ่งที่ปรับในรูป _issue — ว่าง = ไม่มีอะไรที่ผู้ใช้ต้องรู้)
+    raise PlanError ถ้าช่วงวิดีโอเองยังผิด (คำนวณความยาวไม่ได้)
+    """
+    plan, changes = fit_segments(plan, clip_durations)
+    if not isinstance(plan, dict):
+        raise PlanError(["plan must be a JSON object"])
+    total = timeline_duration(validate_plan({"segments": plan.get("segments")}, clip_durations))
+    after_end = f"วิดีโอใหม่ยาว {round(total, 2):g} วินาที"
+
+    subs, texts, sounds = _part_items(plan, "subtitles"), _part_items(plan, "texts"), _part_items(plan, "sfx", "time")
+    for items in (subs, texts, sounds):
+        for i, it in enumerate(items or []):
+            it["_row"] = i
+    if subs:
+        subs.sort(key=lambda it: it["start"])  # เพิ่มซับแทรกกลางได้โดยไม่ต้องเรียงแถวเอง
+        for it in [it for it in subs if it["start"] >= total]:
+            changes.append(_issue("subtitles", it["_row"], it, f"เริ่มวินาที {it['start']:g} แต่{after_end}", "เอาซับนี้ออก"))
+            subs.remove(it)
+        for a, b in zip(subs, subs[1:]):
+            end = _num(a.get("end"))
+            if end is not None and a["start"] < b["start"] < end:
+                if end - b["start"] > SUB_TOLERANCE:
+                    changes.append(_issue("subtitles", a["_row"], a, f"จบวินาที {end:g} ทับกับซับ {_short(b.get('text'))} ที่เริ่มวินาที {b['start']:g}",
+                                          f"เปลี่ยนเวลาจบเป็น {b['start']:g}", "end"))
+                a["end"] = b["start"]
+    for it in [it for it in texts or [] if it["start"] > total - MIN_TEXT_TIME]:
+        changes.append(_issue("texts", it["_row"], it, f"เริ่มวินาที {it['start']:g} แต่{after_end} (ข้อความต้องอยู่บนจออย่างน้อย {MIN_TEXT_TIME} วินาที)",
+                              "เอาข้อความนี้ออก"))
+        texts.remove(it)
+    for it in [it for it in sounds or [] if it["time"] >= total]:
+        changes.append(_issue("sfx", it["_row"], it, f"อยู่หลังวิดีโอจบ เพราะ{after_end}", "เอาเสียงนี้ออก", "time"))
+        sounds.remove(it)
+    return plan, changes
+
+
+# ข้อผิดพลาดของ validate_plan เป็นภาษาอังกฤษเพราะส่งกลับให้ LLM — ส่วนนี้แปลข้อที่ผู้ใช้ทำให้เกิดได้จากตัวแก้แผน
+# (รูปแบบ, ช่องที่ควรแก้, ผิดอะไร, แก้อย่างไร) — {0} {1} = กลุ่มที่จับได้จากรูปแบบ
+_THAI_PROBLEMS = [(re.compile(row[0]), *row[1:]) for row in (
+    (r"is shorter than .*\(start (\S+), end (\S+)\)", "end", "ตั้งแต่วินาที {0} ถึง {1} สั้นเกินไป หรือเวลาจบอยู่ก่อนเวลาเริ่ม",
+     f"ตั้งเวลาจบให้มากกว่าเวลาเริ่มอย่างน้อย {MIN_SEGMENT} วินาที หรือลบช่วงนี้"),
+    (r"exceeds clip \d+ duration (\S+)", "start", "เวลาเลยความยาวของคลิป ซึ่งยาว {0} วินาที",
+     "ตั้งเวลาเริ่มและจบให้อยู่ระหว่าง 0 ถึง {0} หรือเลือกคลิปอื่น"),
+    (r"transition\.duration .*too long", "tdur", "ทรานซิชันยาวเกินช่วงที่ติดกัน", "ลดความยาวทรานซิชัน หรือเปลี่ยนเป็น cut"),
+    (r"transition\.duration must", "tdur", "ความยาวทรานซิชันใช้ไม่ได้", f"ใส่ค่าระหว่าง 0 ถึง {MAX_TRANSITION:g} วินาที"),
+    (r"must have end > start", "end", "เวลาจบอยู่ก่อนเวลาเริ่ม หรือเริ่มพร้อมกับซับอื่น",
+     "ตั้งเวลาจบให้มากกว่าเวลาเริ่ม และอย่าให้ซับสองอันเริ่มพร้อมกัน"),
+    (r"starts after .*\((\S+)s\)|must be within the video \(0\.\.(\S+)s\)", "start", "อยู่นอกความยาวของวิดีโอ", "ตั้งเวลาให้อยู่ในวิดีโอ หรือลบแถวนี้"),
+    (r"start must be >= 0", "start", "เวลาเริ่มติดลบ", "ตั้งเวลาเริ่มเป็น 0 ขึ้นไป"),
+    (r"must stay on screen", "end", "แสดงสั้นเกินไป หรือเวลาจบอยู่ก่อนเวลาเริ่ม", f"ตั้งเวลาจบให้มากกว่าเวลาเริ่มอย่างน้อย {MIN_TEXT_TIME} วินาที"),
+    (r"characters and", "text", "ข้อความยาวเกินไป", f"ย่อให้ไม่เกิน {MAX_TEXT_CHARS} ตัวอักษรและ {MAX_TEXT_LINES} บรรทัด"),
+    (r"is longer than", "text", "ข้อความยาวเกินไป", f"ย่อให้ไม่เกิน {MAX_SUB_CHARS} ตัวอักษร หรือแบ่งเป็นสองแถว"),
+    (r"^too many segments", "", "มีช่วงวิดีโอมากเกินไป", f"ลบให้เหลือไม่เกิน {MAX_SEGMENTS} ช่วง"),
+    (r"^too many subtitles", "", "มีซับมากเกินไป", f"ลบให้เหลือไม่เกิน {MAX_SUBTITLES} รายการ"),
+    (r"^too many texts", "", "มีข้อความบนจอมากเกินไป", f"ลบให้เหลือไม่เกิน {MAX_TEXTS} รายการ"),
+    (r"^too many sound", "", "มีเสียงเอฟเฟกต์มากเกินไป", f"ลบให้เหลือไม่เกิน {MAX_SFX} รายการ"),
+    (r"^subtitles\.font_size", "font_size", "ขนาดตัวอักษรใช้ไม่ได้", "ใส่ค่าระหว่าง 12 ถึง 72"),
+    (r"^sfx\.volume", "volume", "ความดังใช้ไม่ได้", "ใส่ค่าระหว่าง 0 ถึง 1"),
+    (r"^music\.volume", "volume", "ความดังใช้ไม่ได้", "ใส่ค่าระหว่าง 0 ถึง 1"),
+    (r"^music\.fade", "fade", "Fade in หรือ Fade out ใช้ไม่ได้", "ใส่ค่าระหว่าง 0 ถึง 10 วินาที"),
+)]
+
+
+def thai_problems(errors: list[str], plan=None) -> list[dict]:
+    """ข้อผิดพลาดของ validate_plan(plan) เป็น _issue ที่ผู้ใช้หาแถวเจอ — ข้อที่ไม่รู้จักคงข้อความเดิมไว้"""
+    out = []
+    for e in errors:
+        stack = re.match(r"more than \d+ texts at position (\S+) at (\S+)s", e)
+        if stack:
+            items = _part_items(plan, "texts") or []
+            index = next((i for i, it in enumerate(items)
+                          if f"{round(it['start'], 3):g}" == stack[2] and (it.get("position") or "bottom-left") == stack[1]), None)
+            out.append(_issue("texts", index, items[index] if index is not None else None,
+                              f"ที่วินาที {stack[2]} มีข้อความตำแหน่ง{TEXT_POSITIONS[stack[1]]}พร้อมกันเกิน {MAX_TEXT_STACK} ข้อความ",
+                              "ย้ายบางข้อความไปตำแหน่งอื่น หรือให้ข้อความก่อนหน้าจบเร็วขึ้น", "position"))
+            continue
+        row = re.match(r"(segments|subtitles|texts|sfx)(?:\.items)?\[(\d+)\]", e)
+        part = row[1] if row else next((p for p in ("segments", "subtitles", "texts", "sfx", "music") if e.startswith(p)), None)
+        index, item = int(row[2]) if row else None, None
+        if row and isinstance(plan, dict):
+            items = plan.get(part)
+            items = items.get("items") if isinstance(items, dict) else items
+            if isinstance(items, list) and index < len(items) and isinstance(items[index], dict):
+                item = items[index]
+        for pattern, field, problem, fix in _THAI_PROBLEMS:
+            m = pattern.search(e)
+            if m:
+                out.append(_issue(part, index, item, problem.format(*m.groups()), fix.format(*m.groups()),
+                                  "time" if part == "sfx" and row else field))
+                break
+        else:
+            out.append(_issue(part, index, item, e, "แก้ค่าในส่วนนี้ หรือลบแล้วเพิ่มใหม่"))
+    return out
+
+
+def sound_problems(plan: dict, missing: set[str]) -> list[dict]:
+    """แถวในแผนที่ใช้เสียงซึ่งถูกลบไปแล้ว (missing มาจาก sfx.sound_paths)"""
+    found = [_issue(part, i, it, "ใช้เสียงเอฟเฟกต์ที่ถูกลบไปแล้ว", fix, "sound")
+            for part, field, key, fix in (("texts", "start", "sfx", "เลือกเสียงอื่น หรือเลือก “ไม่มีเสียง”"),
+                                          ("sfx", "time", "sound", "เลือกเสียงอื่น หรือลบแถวนี้"))
+            for i, it in enumerate(_part_items(plan, part, field) or []) if it.get(key) in missing]
+    # แผนที่เขียนเองผ่าน API ส่ง items เป็น array ตรง ๆ ได้ จึงอาจหาแถวไม่เจอ แต่ยังต้องปฏิเสธ
+    return found or ([_issue("sfx", None, None, "ใช้เสียงเอฟเฟกต์ที่ถูกลบไปแล้ว", "เลือกเสียงอื่นหรือเอาออก")] if missing else [])
 
 
 # ---------------------------------------------------------------------------

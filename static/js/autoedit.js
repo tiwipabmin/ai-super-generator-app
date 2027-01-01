@@ -35,7 +35,7 @@
         credentials: "same-origin",
       });
       const d = await r.json().catch(() => ({}));
-      return { ok: r.ok && d.ok !== false, ...d };
+      return { status: r.status, ...d, ok: r.ok && d.ok !== false };
     } catch (e) {
       return { ok: false, error: String(e) };
     }
@@ -55,17 +55,144 @@
     return Number.isFinite(f) ? f : d;
   };
   const fmt = (v) => String(Math.round(num(v) * 100) / 100);
+  const exact = (v) => String(Math.round(num(v) * 1000) / 1000); // ละเอียดเท่าเซิร์ฟเวอร์ เปิดแผนแล้วส่งกลับต้องได้ค่าเดิม
+  // ---------- กล่องแจ้งปัญหา ----------
+  // ปัญหาหนึ่งข้อจากเซิร์ฟเวอร์ (editplan._issue): {part, index, field, title, problem, fix}
+  function issueList(items, fixLabel, onJump) {
+    return el(
+      "ol",
+      { class: "ae-issue-list" },
+      items.map((p) => {
+        const body = el("div", { class: "ae-issue-body" }, [
+          el("b", { text: p.title }),
+          el("p", { text: p.problem }),
+          el("p", { class: "ae-issue-fix" }, [el("span", { text: fixLabel }), p.fix]),
+        ]);
+        const li = el("li", {}, [body]);
+        if (onJump && issueTarget(p)) {
+          const go = el("button", { type: "button", class: "btn btn-ghost sm", text: "ไปที่จุดนี้", "aria-label": "ไปที่ " + p.title });
+          go.addEventListener("click", () => onJump(p));
+          li.append(go);
+        }
+        return li;
+      }),
+    );
+  }
+  function issueHead(icon, title, hint) {
+    return el("div", { class: "ae-issues-head" }, [
+      el("span", { class: "ae-issues-icon", "aria-hidden": "true", text: icon }),
+      el("div", {}, [el("b", { text: title }), ...(hint ? [el("p", { text: hint })] : [])]),
+    ]);
+  }
+  // ปัญหาตอนขอแผนจาก AI (ยังไม่มีแถวให้แก้)
   function showError(msg, problems) {
     const box = $("#aeError");
     box.textContent = "";
-    if (!msg) return (box.hidden = true);
-    box.append("⚠ " + msg);
-    if (problems && problems.length) {
-      const ul = el("ul");
-      problems.slice(0, 12).forEach((p) => ul.append(el("li", { text: p })));
-      box.append(ul);
-    }
-    box.hidden = false;
+    box.hidden = !msg;
+    if (!msg) return;
+    box.append(issueHead("!", msg));
+    if (problems && problems.length) box.append(issueList(problems.slice(0, 12), "วิธีแก้"));
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  // ปัญหาของแผนในตัวแก้แผน: กล่องเหนือปุ่มสั่งตัดต่อ + ไฮไลต์แถวที่มีปัญหา
+  const issueBox = $("#aeIssues");
+  const SETTINGS = { "subtitles.font_size": "#aeFont", "sfx.volume": "#aeSfxVol", "music.volume": "#aeVol", "music.fade": "#aeFadeIn" };
+  let sentRows = {}; // แถวในหน้าตามลำดับที่ส่งไปล่าสุด (ไม่นับแถวที่ยังไม่มีข้อความ)
+  function issueTarget(p) {
+    if (p.index === null || p.index === undefined) return $(SETTINGS[`${p.part}.${p.field}`] || "#aeNoTarget");
+    const row = (sentRows[p.part] || [])[p.index];
+    return row && row.isConnected ? row : null;
+  }
+  function jumpTo(p) {
+    const target = issueTarget(p);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const input = target.matches("input") ? target : $(`[data-f=${p.field || "start"}]`, target);
+    if (input) input.focus({ preventScroll: true });
+  }
+  function clearIssues() {
+    issueBox.hidden = true;
+    issueBox.textContent = "";
+    issueBox.className = "ae-issues";
+    document.querySelectorAll("#aeEditor .ae-bad, #aeEditor .ae-adjust").forEach((n) => n.classList.remove("ae-bad", "ae-adjust"));
+    document.querySelectorAll("#aeEditor .ae-row-note").forEach((n) => n.remove());
+  }
+  function markRows(items, cls) {
+    items.forEach((p) => {
+      const target = issueTarget(p);
+      if (!target) return;
+      target.classList.add(cls);
+      if (target.classList.contains("ae-row")) target.append(el("p", { class: "ae-row-note", text: p.problem }));
+    });
+  }
+  // r = คำตอบของเซิร์ฟเวอร์; reveal = ผู้ใช้เพิ่งกดปุ่ม ต้องเลื่อนให้เห็น (ระหว่างพิมพ์ไม่เลื่อนจอ)
+  function showIssues(r, reveal) {
+    const had = !issueBox.hidden && !issueBox.classList.contains("ok");
+    const wasOk = !issueBox.hidden && issueBox.classList.contains("ok");
+    clearIssues();
+    const problems = r.problems || [],
+      changes = r.changes || [];
+    if (problems.length) {
+      issueBox.classList.add("bad");
+      issueBox.append(
+        issueHead("!", problems.some((p) => p.part) ? `ต้องแก้ ${problems.length} จุดก่อนสั่งตัดต่อ` : "ทำรายการไม่สำเร็จ", problems.some(issueTarget) ? "แก้แล้วระบบจะตรวจให้ใหม่เอง" : ""),
+        issueList(problems, "วิธีแก้", jumpTo),
+      );
+      markRows(problems, "ae-bad");
+    } else if (changes.length) {
+      issueBox.classList.add("adjust");
+      const view = el("button", { type: "button", class: "btn btn-ghost sm", text: "ปรับให้ดูก่อน" });
+      const go = el("button", { type: "button", class: "btn btn-primary sm", text: "ปรับแล้วตัดต่อเลย" });
+      view.addEventListener("click", () => {
+        if (busy) return;
+        fillEditor(r.plan);
+        toast("ปรับแผนแล้ว ตรวจดูแล้วกดสั่งตัดต่อได้เลย");
+      });
+      go.addEventListener("click", () => apply(true));
+      issueBox.append(
+        issueHead("✦", `มี ${changes.length} จุดไม่พอดีกับวิดีโอที่ตัดใหม่ ระบบปรับให้ได้`, "แก้เองก็ได้ ระบบจะตรวจให้ใหม่เอง"),
+        issueList(changes, "ระบบจะ", jumpTo),
+        el("div", { class: "ae-issues-actions" }, [view, go]),
+      );
+      markRows(changes, "ae-adjust");
+    } else if (had || wasOk) {
+      issueBox.classList.add("ok");
+      issueBox.append(issueHead("✓", "แก้ครบแล้ว แผนพร้อมตัดต่อ"));
+    } else return;
+    issueBox.hidden = false;
+    if (reveal) issueBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  // คำตอบที่ไม่มีรายการปัญหา (เซิร์ฟเวอร์ล่ม เน็ตหลุด ไม่มีสิทธิ์) ก็ต้องบอกว่าเกิดอะไรและทำอะไรต่อ
+  function asProblems(r, fallback) {
+    if (r.problems && r.problems.length) return r;
+    const offline = !r.status;
+    return {
+      problems: [
+        {
+          title: offline ? "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้" : fallback,
+          problem: offline ? "คำสั่งยังไม่ถึงระบบ แผนที่แก้ยังอยู่ในหน้านี้" : r.error || `เซิร์ฟเวอร์ตอบกลับผิดปกติ (รหัส ${r.status})`,
+          fix: offline ? "ตรวจว่าเซิร์ฟเวอร์ทำงานอยู่และอินเทอร์เน็ตใช้ได้ แล้วกดอีกครั้ง" : "ลองกดอีกครั้ง ถ้ายังไม่ได้ให้แจ้งผู้ดูแลพร้อมข้อความนี้",
+        },
+      ],
+    };
+  }
+  // ตรวจแผนเองหลังหยุดแก้สักครู่ เพื่อให้เห็นปัญหาก่อนกดสั่งตัดต่อ
+  let checkTimer = null,
+    checkSeq = 0;
+  function stopCheck() {
+    clearTimeout(checkTimer);
+    checkSeq++;
+  }
+  function queueCheck() {
+    stopCheck();
+    if (!AE.allowed || VG.active) return;
+    checkTimer = setTimeout(async () => {
+      if (busy || $("#aeEditor").hidden) return;
+      const seq = ++checkSeq;
+      const r = await post(VG.editPlanApplyUrl, { plan: collect(), plan_id: sourceId, check: true });
+      if (seq === checkSeq && !busy && (r.ok || r.problems)) showIssues(r, false);
+    }, 700);
   }
 
   // ---------- ตัวแก้แผน ----------
@@ -99,7 +226,7 @@
       step: "0.1",
       min: "0",
       "data-f": field,
-      value: fmt(value),
+      value: exact(value),
       "aria-label": label,
       title: label,
       ...attrs,
@@ -214,21 +341,23 @@
         transition: { type, duration: type === "cut" ? 0 : num($("[data-f=tdur]", r).value) },
       };
     });
-    const items = [...subBox.children]
-      .map((r) => ({ start: num($("[data-f=start]", r).value), end: num($("[data-f=end]", r).value), text: $("[data-f=text]", r).value.trim() }))
-      .filter((it) => it.text);
-    const texts = [...textBox.children]
-      .map((r) => ({
-        start: num($("[data-f=start]", r).value),
-        end: num($("[data-f=end]", r).value),
-        text: $("[data-f=text]", r).value.trim(),
-        style: $("[data-f=style]", r).value,
-        position: $("[data-f=position]", r).value,
-        animation: $("[data-f=animation]", r).value,
-        sfx: $("[data-f=sound]", r).value || null,
-        point: r.dataset.point ? parseInt(r.dataset.point, 10) : null,
-      }))
-      .filter((it) => it.text);
+    const filled = (box) => [...box.children].filter((r) => $("[data-f=text]", r).value.trim());
+    sentRows = { segments: [...segBox.children], subtitles: filled(subBox), texts: filled(textBox), sfx: [...sfxBox.children] };
+    const items = sentRows.subtitles.map((r) => ({
+      start: num($("[data-f=start]", r).value),
+      end: num($("[data-f=end]", r).value),
+      text: $("[data-f=text]", r).value.trim(),
+    }));
+    const texts = sentRows.texts.map((r) => ({
+      start: num($("[data-f=start]", r).value),
+      end: num($("[data-f=end]", r).value),
+      text: $("[data-f=text]", r).value.trim(),
+      style: $("[data-f=style]", r).value,
+      position: $("[data-f=position]", r).value,
+      animation: $("[data-f=animation]", r).value,
+      sfx: $("[data-f=sound]", r).value || null,
+      point: r.dataset.point ? parseInt(r.dataset.point, 10) : null,
+    }));
     return {
       version: 1,
       segments,
@@ -242,9 +371,9 @@
       notes: $("#aeNotes").dataset.notes || "",
     };
   }
-  function openEditor(plan, id, title) {
-    sourceId = id;
-    showError("");
+  function fillEditor(plan) {
+    stopCheck();
+    clearIssues();
     segBox.textContent = "";
     subBox.textContent = "";
     textBox.textContent = "";
@@ -270,14 +399,30 @@
     notes.dataset.notes = plan.notes || "";
     notes.textContent = plan.notes ? "💡 " + plan.notes : "";
     notes.hidden = !plan.notes;
+    refresh();
+  }
+  function openEditor(plan, id, title) {
+    sourceId = id;
+    showError("");
+    fillEditor(plan);
     $("#aeEditorTitle").textContent = title;
     $("#aeEditor").hidden = false;
-    refresh();
     $("#aeEditor").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   segBox.addEventListener("input", refresh);
-  segBox.addEventListener("change", refresh);
+  segBox.addEventListener("change", (e) => {
+    if (e.target.dataset.f === "clip") {
+      // เปลี่ยนเป็นคลิปที่สั้นกว่า → ช่วงเดิมอาจเลยท้ายคลิปใหม่
+      const row = e.target.closest(".ae-row"),
+        start = $("[data-f=start]", row),
+        end = $("[data-f=end]", row),
+        max = AE.clips[+e.target.value].duration;
+      if (num(end.value) > max) end.value = exact(max);
+      if (num(start.value) >= num(end.value)) start.value = "0";
+    }
+    refresh();
+  });
   for (const box of [segBox, subBox, textBox, sfxBox]) {
     box.addEventListener("click", (e) => {
       const b = e.target.closest("[data-act]");
@@ -291,6 +436,10 @@
       refresh();
     });
   }
+  $("#aeEditor").addEventListener("input", queueCheck);
+  $("#aeEditor").addEventListener("click", (e) => {
+    if (e.target.closest("[data-act], #aeAddSeg, #aeAddSfx")) queueCheck();
+  });
   const addSeg = $("#aeAddSeg");
   if (addSeg)
     addSeg.addEventListener("click", () => {
@@ -369,7 +518,8 @@
   }
   $("#aeClose").addEventListener("click", () => {
     $("#aeEditor").hidden = true;
-    showError("");
+    stopCheck();
+    clearIssues();
   });
 
   // ---------- ถอดเสียงพูด ----------
@@ -406,8 +556,8 @@
       if (busy) return;
       if (subBox.children.length && !confirm("แทนที่ซับทั้งหมดในแผนนี้ด้วยซับจากเสียงพูด?")) return;
       busy = true;
+      stopCheck();
       speechBtn.disabled = true;
-      showError("");
       let error = await transcribeAll(),
         r = {};
       if (!error) {
@@ -417,11 +567,12 @@
       loading("");
       busy = false;
       speechBtn.disabled = false;
-      if (error) return showError(error, r.problems);
+      if (error) return showIssues(asProblems({ status: 400, ...r, error }, "สร้างซับจากเสียงพูดไม่สำเร็จ"), true);
       if (!r.items.length) return toast("ไม่พบเสียงพูดในช่วงที่ตัดไว้ ซับเดิมยังอยู่", "error");
       subBox.textContent = "";
       r.items.forEach((it) => subBox.append(subRow(it)));
       refresh();
+      queueCheck();
     });
 
   // ---------- ขอแผนจาก AI ----------
@@ -450,22 +601,23 @@
     });
 
   // ---------- สั่งใช้ / ยกเลิกแผน ----------
-  $("#aeApply").addEventListener("click", async () => {
+  async function apply(fit) {
     if (busy) return;
     if (!confirm("สั่งตัดต่อวิดีโอรวมใหม่ตามแผนนี้? วิดีโอรวมเดิมจะถูกแทนที่")) return;
     busy = true;
+    stopCheck();
     const btn = $("#aeApply");
     btn.disabled = true;
-    showError("");
-    const r = await post(VG.editPlanApplyUrl, { plan: collect(), plan_id: sourceId });
+    const r = await post(VG.editPlanApplyUrl, { plan: collect(), plan_id: sourceId, fit });
     if (!r.ok) {
       busy = false;
       btn.disabled = false;
-      return showError(r.error || "สั่งตัดต่อไม่สำเร็จ", r.problems);
+      return showIssues(r.needs_confirm ? r : asProblems(r, "สั่งตัดต่อไม่สำเร็จ"), true);
     }
     if (window.__vgCheckBadge) window.__vgCheckBadge();
     location.reload();
-  });
+  }
+  $("#aeApply").addEventListener("click", () => apply(false));
   const clearBtn = $("#aeClear");
   if (clearBtn)
     clearBtn.addEventListener("click", async () => {

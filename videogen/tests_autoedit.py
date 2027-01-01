@@ -473,9 +473,92 @@ class AutoEditApiTests(TestCase):
         self.assertTrue(r.json()["problems"])
 
     def test_apply_validates(self):
-        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0, "end": 10}]}})
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0, "start": 5, "end": 10}]}})
         self.assertEqual(r.status_code, 400)
-        self.assertIn("exceeds", r.json()["problems"][0])
+        self.assertEqual(r.json()["problems"][0]["title"], "ช่วงวิดีโอที่ 1")  # บอกเป็นภาษาไทยว่าแถวไหน ไม่ใช่ segments[0]
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {
+            "segments": [{"clip": 0}], "subtitles": {"items": [{"start": 1, "end": 1, "text": "สวัสดี"}]}}})
+        self.assertEqual(r.status_code, 400)
+        p = r.json()["problems"][0]
+        self.assertEqual((p["title"], p["part"], p["index"], p["field"]), ("ซับ “สวัสดี”", "subtitles", 0, "end"))
+        self.assertTrue(p["problem"] and p["fix"])
+
+    def test_check_reports_without_saving_and_points_at_the_submitted_row(self):
+        plan = {"segments": [{"clip": 0}], "subtitles": {"items": [
+            {"start": 3, "end": 2, "text": "ผิด"}, {"start": 0, "end": 1, "text": "ถูก"}]}}  # ระบบเรียงใหม่ แต่ต้องชี้แถว 0 เดิม
+        r = self._post("videogen:api_edit_plan_apply", {"plan": plan, "check": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([(p["title"], p["index"]) for p in r.json()["problems"]], [("ซับ “ผิด”", 0)])
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 0}]}, "check": True})
+        self.assertEqual((r.json()["problems"], r.json()["changes"]), ([], []))
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+        self.assertEqual(self.project.status, VideoProject.Status.COMPLETED)
+
+    def test_every_problem_a_user_can_cause_is_translated(self):
+        seg, over = {"clip": 0}, "ก" * 300
+        for plan in (
+            {"segments": [{"clip": 0, "start": 2, "end": 1}]},
+            {"segments": [{"clip": 0, "start": -1}]},
+            {"segments": [seg, {"clip": 1, "transition": {"type": "fade", "duration": -1}}]},
+            {"segments": [seg], "subtitles": {"font_size": 5, "items": [{"start": 0, "end": 1, "text": over}]}},
+            {"segments": [seg], "texts": {"items": [{"start": 0, "end": 0.1, "text": "x"}, {"start": 0, "end": 2, "text": over}]}},
+            {"segments": [seg], "texts": {"items": [{"start": 0, "end": 3, "text": str(n)} for n in range(5)]}},
+            {"segments": [seg], "texts": {"items": [{"start": -1, "end": 3, "text": "x"}]}, "sfx": {"volume": 2, "items": [{"time": -1, "sound": "pop"}]}},
+            {"segments": [seg], "music": {"volume": 2, "fade_in": 20}},
+            {"segments": [seg] * 101},
+        ):
+            r = self._post("videogen:api_edit_plan_apply", {"plan": plan})
+            self.assertEqual(r.status_code, 400)
+            for p in r.json()["problems"]:
+                self.assertNotRegex(p["problem"], r"must|segments|items|longer|too many")
+
+    # ---------- แก้ช่วงในตัวแก้แผนแล้วส่วนอื่นของแผนไม่พอดี → ถามก่อนแล้วปรับให้ ไม่ใช่ตอบ 400 ----------
+    def _apply_needs_fit(self, plan):
+        """สั่งใช้แผน → ต้องถามก่อนโดยยังไม่เปลี่ยนอะไร แล้วยืนยัน → คืน (รายการที่ปรับ, แผนที่บันทึก)"""
+        r = self._post("videogen:api_edit_plan_apply", {"plan": plan})
+        self.assertEqual(r.status_code, 409, r.content)
+        self.assertTrue(r.json()["needs_confirm"])
+        self.project.refresh_from_db()
+        self.assertNotIn("edit_plan", self.project.config)
+        self.assertEqual(self.project.status, VideoProject.Status.COMPLETED)
+        changes = r.json()["changes"]
+        r = self._post("videogen:api_edit_plan_apply", {"plan": plan, "fit": True})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.project.refresh_from_db()
+        return changes, self.project.config["edit_plan"]
+
+    def test_apply_after_shortening_segments_drops_items_past_the_end(self):
+        changes, plan = self._apply_needs_fit({
+            "segments": [{"clip": 0, "start": 0, "end": 3}],  # เดิมมีช่วงที่สองยาวถึงวินาทีที่ 7
+            "subtitles": {"items": [{"start": 0, "end": 2, "text": "อยู่"}, {"start": 2, "end": 4, "text": "คร่อม"},
+                                    {"start": 4, "end": 6, "text": "เกิน"}]},
+            "texts": {"items": [{"start": 0, "end": 7, "text": "ป้าย"}, {"start": 5, "end": 7, "text": "ปิดท้าย"}]},
+            "sfx": {"items": [{"time": 1, "sound": "pop"}, {"time": 5, "sound": "ding"}]}})
+        self.assertEqual(len(changes), 3)
+        self.assertIn("เกิน", changes[0]["title"])
+        self.assertEqual([(s["text"], s["end"]) for s in plan["subtitles"]["items"]], [("อยู่", 2.0), ("คร่อม", 3.0)])
+        self.assertEqual([(t["text"], t["end"]) for t in plan["texts"]["items"]], [("ป้าย", 3.0)])
+        self.assertEqual([s["time"] for s in plan["sfx"]["items"]], [1.0])
+
+    def test_apply_trims_segment_transition_and_overlapping_subtitles(self):
+        changes, plan = self._apply_needs_fit({
+            "segments": [{"clip": 0, "end": 8}, {"clip": 1, "end": 0.5, "transition": {"type": "fade", "duration": 0.5}}],
+            "subtitles": {"items": [{"start": 2, "end": 3, "text": "หลัง"}, {"start": 0, "end": 2.5, "text": "ก่อน"}]}})
+        self.assertEqual(len(changes), 3)
+        self.assertEqual(plan["segments"][0]["end"], 4.0)
+        self.assertEqual(plan["segments"][1]["transition"], {"type": "fade", "duration": 0.25})
+        self.assertEqual([(s["text"], s["end"]) for s in plan["subtitles"]["items"]], [("ก่อน", 2.0), ("หลัง", 3.0)])
+
+    def test_apply_ignores_rounding_from_the_page(self):
+        # หน้าเว็บรู้ความยาวคลิปอัปโหลดแบบปัดเป็นวินาทีเต็ม (4.6 → 5) และเคยปัดเวลาเหลือ 2 ตำแหน่ง
+        self.probe.return_value = {**self.probe.return_value, "duration": 4.6}
+        r = self._post("videogen:api_edit_plan_apply", {"plan": {
+            "segments": [{"clip": 0, "start": 0, "end": 5}, {"clip": 1, "start": 0.4, "end": 0.7}],
+            "subtitles": {"items": [{"start": 0, "end": 1.24, "text": "ก"}, {"start": 1.23, "end": 2, "text": "ข"}]}}})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.config["edit_plan"]["segments"][0]["end"], 4.6)
 
     def test_apply_queues_render_and_worker_uses_plan(self):
         r = self._post("videogen:api_edit_plan_apply", {"plan": {"segments": [{"clip": 1}, {"clip": 0, "start": 1}]}})
